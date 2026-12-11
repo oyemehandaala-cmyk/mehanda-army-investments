@@ -14,6 +14,7 @@ const VIEW_PATHS = {
   'auth-rotate-recovery-key': '/recovery-key/rotate',
   'privacy-policy': '/privacy-policy',
   'terms-and-conditions': '/terms-and-conditions',
+  'gaming-zone': '/games',
   'client-dashboard': '/dashboard',
   'admin-login': '/adminportal',
   'admin-dashboard': '/admin/dashboard',

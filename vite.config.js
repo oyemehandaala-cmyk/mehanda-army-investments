@@ -31,6 +31,8 @@ import adminPasskeyHandler from './server/api/admin-passkey.js';
 import adminSecurityHandler from './server/api/admin-security.js';
 import adminNotificationHandler from './server/api/admin-notification.js';
 import adminAnnouncementsHandler from './server/api/admin-announcements.js';
+import gamingHandler from './server/api/gaming.js';
+import adminGamingHandler from './server/api/admin-gaming.js';
 import unsubscribeHandler from './server/api/unsubscribe.js';
 import sendEmailOtpHandler from './server/api/send-email-otp.js';
 import verifyEmailOtpHandler from './server/api/verify-email-otp.js';
@@ -863,6 +865,47 @@ function paymentServerPlugin() {
             query: Object.fromEntries(requestUrl.searchParams),
             url: req.url,
             body,
+          }, response);
+          return;
+        }
+
+        if (url === '/api/gaming' || url === '/api/admin-gaming') {
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'no-store');
+          let body = {};
+          if (req.method === 'POST' || req.method === 'PATCH') {
+            try {
+              let rawBody = '';
+              for await (const chunk of req) {
+                rawBody += chunk.toString();
+                if (rawBody.length > 65536) {
+                  res.statusCode = 413;
+                  res.end(JSON.stringify({ success: false, error: 'Request body is too large.' }));
+                  return;
+                }
+              }
+              body = JSON.parse(rawBody || '{}');
+            } catch {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ success: false, error: 'Invalid request body.' }));
+              return;
+            }
+          }
+          const requestUrl = new URL(req.url, 'http://localhost');
+          const response = {
+            statusCode: 200,
+            status(code) { this.statusCode = code; return this; },
+            setHeader(n, v) { res.setHeader(n, v); },
+            json(val) { res.statusCode = this.statusCode; res.end(JSON.stringify(val)); },
+          };
+          const target = url === '/api/admin-gaming' ? adminGamingHandler : gamingHandler;
+          await target({
+            method: req.method,
+            headers: req.headers,
+            query: Object.fromEntries(requestUrl.searchParams),
+            url: req.url,
+            body,
+            socket: req.socket,
           }, response);
           return;
         }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowUpRight, ChevronRight, CreditCard, GraduationCap, Menu, MessageCircle,
+  ArrowUpRight, ChevronRight, CreditCard, Gamepad2, GraduationCap, Menu, MessageCircle,
   PlayCircle, ShieldCheck, Smartphone, TrendingUp, UserRound, X
 } from 'lucide-react';
 import BrandVerificationBadge from './BrandVerificationBadge';
@@ -122,6 +122,16 @@ export default function Navbar({ currentView, setCurrentView, scrollTo, onMobile
             >
               <TrendingUp size={14} className="text-emerald-600" aria-hidden="true" />
               Invest Money
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('gaming-zone')}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                currentView === 'gaming-zone' ? 'bg-orange-100 text-orange-800' : 'text-orange-700 bg-orange-50/70 hover:bg-orange-100'
+              }`}
+            >
+              <Gamepad2 size={14} className="text-orange-600" aria-hidden="true" />
+              Gaming Zone 🎮
             </button>
           </nav>
 
@@ -259,6 +269,24 @@ export default function Navbar({ currentView, setCurrentView, scrollTo, onMobile
                   </span>
                 </div>
                 <ChevronRight size={14} className="text-indigo-400 group-hover:text-indigo-600" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('gaming-zone')}
+                className="group w-full flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-bold text-orange-800 bg-orange-50 hover:bg-orange-100 transition active:scale-[0.99] text-left border border-orange-200 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-orange-200 text-sm">
+                    🎮
+                  </span>
+                  <span className="font-bold text-orange-950 text-xs">
+                    Gaming Zone 🎮
+                  </span>
+                </div>
+                <span className="text-[10px] bg-orange-500 text-white font-extrabold px-1.5 py-0.5 rounded-md">
+                  Play
+                </span>
               </button>
 
               <button

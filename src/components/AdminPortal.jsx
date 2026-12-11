@@ -28,6 +28,7 @@ import {
   FileText,
   Filter,
   Fingerprint,
+  Gamepad2,
   Globe,
   GraduationCap,
   Info,
@@ -77,6 +78,7 @@ import {
 } from 'lucide-react';
 import LiveDateTime from './LiveDateTime';
 import DarkSilkWaveBackground from './DarkSilkWaveBackground';
+import AdminGamingTab from './gaming/AdminGamingTab';
 import {
   adminLogin,
   adminLogout,
@@ -125,6 +127,7 @@ const TABS = [
   { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'submissions', label: 'All Applications', icon: FileText },
   { id: 'announcements', label: 'Email Announcement Center', icon: Megaphone },
+  { id: 'gaming', label: 'Gaming Management', icon: Gamepad2 },
   { id: 'loans', label: 'Loan Applications (4 Categories)', icon: GraduationCap },
   { id: 'investments', label: 'Investment Applications', icon: TrendingUp },
   { id: 'contact', label: 'Service / Contact Applications', icon: PhoneCall },
@@ -7317,6 +7320,10 @@ function AdminPortalInner({ setCurrentView }) {
               {/* ============================================================== */}
               {activeTab === 'announcements' && (
                 <EmailAnnouncementCenter setActionToast={setActionToast} adminEmail={adminProfile?.email} dashboard={dashboard || {}} overviewStats={overview || {}} />
+              )}
+
+              {activeTab === 'gaming' && (
+                <AdminGamingTab setActionToast={setActionToast} />
               )}
             </AdminErrorBoundary>
           </main>

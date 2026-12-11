@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import About from './components/About';
 import Services from './components/Services';
+import GamingZoneHomeSection from './components/gaming/GamingZoneHomeSection';
 import HowItWorks from './components/HowItWorks';
 import Calculator from './components/Calculator';
 import TransparencyRisk from './components/TransparencyRisk';
@@ -25,6 +26,8 @@ import {
   getViewFromLocation,
   requiresCustomerSession
 } from './lib/navigation';
+
+const GamingZone = lazy(() => import('./components/gaming/GamingZone'));
 
 const GOOGLE_OAUTH_ERROR_SESSION_KEY = 'mai_google_oauth_error_seen';
 
@@ -347,6 +350,17 @@ export default function App() {
   }
 
   // View Routing: Public Privacy Policy (Zero Login Required)
+  if (currentView === 'gaming-zone') {
+    return pageWithAssistant(
+      <Suspense fallback={<div className="min-h-screen bg-[#071222] text-slate-300 grid place-items-center text-sm">Loading Mehanda Gaming Zone...</div>}>
+        <GamingZone
+          authenticatedUser={authenticatedUser}
+          setCurrentView={setCurrentView}
+        />
+      </Suspense>
+    );
+  }
+
   if (currentView === 'privacy-policy') {
     return pageWithAssistant(
       <PrivacyPolicy
@@ -476,6 +490,8 @@ export default function App() {
           scrollTo={scrollTo} 
           setCurrentView={setCurrentView} 
         />
+
+        <GamingZoneHomeSection setCurrentView={setCurrentView} />
         
         <HowItWorks />
         

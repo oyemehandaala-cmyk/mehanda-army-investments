@@ -6,9 +6,11 @@ import adminNotification from '../server/api/admin-notification.js';
 import adminPasskey from '../server/api/admin-passkey.js';
 import adminSecurity from '../server/api/admin-security.js';
 import admin from '../server/api/admin.js';
+import adminGaming from '../server/api/admin-gaming.js';
 import contactEnquiry from '../server/api/contact-enquiry.js';
 import createOrder from '../server/api/create-order.js';
 import farmLoans from '../server/api/farm-loans.js';
+import gaming from '../server/api/gaming.js';
 import investmentEnquiry from '../server/api/investment-enquiry.js';
 import profilePhoto from '../server/api/profile-photo.js';
 import registerUser from '../server/api/register-user.js';
@@ -32,9 +34,11 @@ const routes = {
   'admin-passkey': adminPasskey,
   'admin-security': adminSecurity,
   'admin': admin,
+  'admin-gaming': adminGaming,
   'contact-enquiry': contactEnquiry,
   'create-order': createOrder,
   'farm-loans': farmLoans,
+  'gaming': gaming,
   'investment-enquiry': investmentEnquiry,
   'profile-photo': profilePhoto,
   'register-user': registerUser,

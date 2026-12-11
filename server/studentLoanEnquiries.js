@@ -83,7 +83,7 @@ function getBearerToken(headers = {}) {
   return match[1];
 }
 
-async function requireCustomer(headers, dependencies = {}) {
+export async function requireCustomer(headers, dependencies = {}) {
   const token = getBearerToken(headers);
   const clientFactory = dependencies.createClient || createSupabaseClient;
   const env = dependencies.env || process.env;
