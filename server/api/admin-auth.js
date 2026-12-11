@@ -137,6 +137,7 @@ export default async function handler(req, res) {
       success: true,
       username: ADMIN_USERNAME,
       expiresAt: session.expiresAt,
+      sessionToken: session.accessToken,
     });
   } catch (error) {
     const result = adminErrorResponse(error);

@@ -1,5 +1,6 @@
 import { supabase, authService, isSupabaseConfigured } from './supabaseClient.js';
 import { getApiUrl } from './apiConfig.js';
+import { getAdminAuthHeaders } from './paymentService.js';
 
 export const MAX_DOCUMENT_SIZE = 5 * 1024 * 1024; // 5 MB
 export const ALLOWED_MIME_TYPES = [
@@ -225,7 +226,7 @@ export async function getLoanDocumentSignedUrl(path) {
   }
 
   // Fallback to API signed URL endpoint
-  const headers = {};
+  const headers = getAdminAuthHeaders();
   try {
     const { accessToken } = await authService.getAccessToken();
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;

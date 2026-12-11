@@ -1,6 +1,7 @@
 import { supabase, authService, isSupabaseConfigured } from './supabaseClient.js';
 import { getCustomerApplications as getCustomerStudentLoans } from './studentLoanService.js';
 import { getApiUrl } from './apiConfig.js';
+import { getAdminAuthHeaders } from './paymentService.js';
 
 export const LOAN_CATEGORIES = {
   student_loan: {
@@ -364,9 +365,9 @@ export async function updateFarmLoanStatus(body) {
     method: 'PATCH',
     credentials: 'include',
     cache: 'no-store',
-    headers: {
+    headers: getAdminAuthHeaders({
       'Content-Type': 'application/json',
-    },
+    }),
     body: JSON.stringify(body),
   });
 

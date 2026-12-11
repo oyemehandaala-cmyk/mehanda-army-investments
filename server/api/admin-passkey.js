@@ -180,6 +180,7 @@ export default async function handler(req, res) {
         success: true,
         username: ADMIN_USERNAME,
         expiresAt: session.expiresAt,
+        sessionToken: session.accessToken,
         deviceName: verification.credential.device_name || 'Biometric Device',
       });
     }
@@ -326,6 +327,7 @@ export default async function handler(req, res) {
           success: true,
           message: 'Fingerprint Registration Successful',
           expiresAt: session.expiresAt,
+          sessionToken: session.accessToken,
           deviceToken: targetDeviceToken,
           device: {
             id: savedRecord.id,
@@ -414,6 +416,7 @@ export default async function handler(req, res) {
           success: true,
           message: 'Authorized by Owner Emergency Recovery',
           expiresAt: session.expiresAt,
+          sessionToken: session.accessToken,
         });
       } catch (recErr) {
         console.error('[admin-passkey] enroll-recovery error:', recErr);

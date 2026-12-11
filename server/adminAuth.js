@@ -10,6 +10,7 @@ import {
 } from './adminSecurity.js';
 
 export const ADMIN_SESSION_COOKIE = 'mai_admin_session';
+export const ADMIN_SESSION_HEADER = 'x-admin-session';
 export const ADMIN_USERNAME = 'mehandaarmy';
 export const ADMIN_SESSION_MAX_AGE_SECONDS = 30 * 60;
 const RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
@@ -98,6 +99,13 @@ function getTokenFromCookie(headers = {}) {
   } catch {
     return '';
   }
+}
+
+function getTokenFromCookieOrAdminHeader(headers = {}) {
+  const cookieToken = getTokenFromCookie(headers);
+  if (cookieToken) return cookieToken;
+  const headerToken = headers['x-admin-session'] || headers['X-Admin-Session'] || '';
+  return typeof headerToken === 'string' ? headerToken.trim() : '';
 }
 
 const EPHEMERAL_RUNTIME_SECRET = randomBytes(32).toString('hex');
@@ -465,7 +473,7 @@ export async function requireAdminUser(
   headers = {},
   { env = process.env, createClient = createSupabaseClient, now = Date.now } = {}
 ) {
-  const token = getTokenFromCookie(headers);
+  const token = getTokenFromCookieOrAdminHeader(headers);
   if (!token) throw new AdminAuthError(401, 'Admin session is missing or expired.');
 
   const config = getAdminConfiguration(env);
@@ -661,7 +669,7 @@ export async function updateAdminProfile({ name, avatarUrl, headers = {}, depend
 }
 
 export async function logoutAdmin(headers = {}, dependencies = {}) {
-  const token = getTokenFromCookie(headers);
+  const token = getTokenFromCookieOrAdminHeader(headers);
   if (!token) return;
 
   const user = await requireAdminUser(headers, dependencies).catch((error) => {
@@ -689,12 +697,14 @@ export async function logoutAdmin(headers = {}, dependencies = {}) {
   } catch (error) {
     auditError = error;
   }
-  const { error } = await serviceClient.auth.admin.signOut(token, 'local');
-  if (error) {
-    console.error('[admin-auth] session revocation failed', { code: error.code || 'unknown' });
-    const revokeFailure = new AdminAuthError(503, 'Supabase could not revoke the admin session. Please try again.');
-    revokeFailure.sessionRevoked = true;
-    throw revokeFailure;
+  if (!verifyAdminFallbackToken(token, dependencies.env)) {
+    const { error } = await serviceClient.auth.admin.signOut(token, 'local');
+    if (error) {
+      console.error('[admin-auth] session revocation failed', { code: error.code || 'unknown' });
+      const revokeFailure = new AdminAuthError(503, 'Supabase could not revoke the admin session. Please try again.');
+      revokeFailure.sessionRevoked = true;
+      throw revokeFailure;
+    }
   }
   if (auditError) {
     auditError.sessionRevoked = true;

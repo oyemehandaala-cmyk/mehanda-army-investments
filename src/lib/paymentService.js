@@ -178,18 +178,59 @@ export async function submitInvestmentEnquiry(enquiryData, accessToken = null) {
   return data;
 }
 
+const ADMIN_SESSION_STORAGE_KEY = 'mai_admin_session_token';
+
+export function getAdminSessionToken() {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAdminSessionToken(token) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token && typeof token === 'string') {
+      window.sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, token);
+    }
+  } catch {}
+}
+
+export function clearAdminSessionToken() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+  } catch {}
+}
+
+export function getAdminAuthHeaders(extraHeaders = {}) {
+  const token = getAdminSessionToken();
+  return {
+    ...(token ? { 'X-Admin-Session': token } : {}),
+    ...extraHeaders,
+  };
+}
+
 async function adminRequest(path, options = {}) {
   const response = await fetch(getApiUrl(path), {
     ...options,
     credentials: 'include',
     cache: 'no-store',
-    headers: {
+    headers: getAdminAuthHeaders({
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
-    },
+    }),
   });
   const result = await response.json().catch(() => null);
+  if (result?.sessionToken) {
+    setAdminSessionToken(result.sessionToken);
+  }
   if (!response.ok || !result?.success) {
+    if (response.status === 401 && (!options.method || options.method === 'GET' || path === '/api/admin')) {
+      clearAdminSessionToken();
+    }
     const error = new Error(result?.error || 'Admin service request could not be completed.');
     error.status = response.status;
     throw error;
@@ -214,10 +255,14 @@ export async function getAdminSession() {
 }
 
 export async function adminLogout() {
-  return adminRequest('/api/admin-auth', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'logout' }),
-  });
+  try {
+    return await adminRequest('/api/admin-auth', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'logout' }),
+    });
+  } finally {
+    clearAdminSessionToken();
+  }
 }
 
 export async function updateAdminPassword({ newPassword }) {

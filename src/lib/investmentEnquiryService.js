@@ -1,5 +1,6 @@
 import { authService, supabase, isSupabaseConfigured } from './supabaseClient.js';
 import { getApiUrl } from './apiConfig.js';
+import { getAdminAuthHeaders } from './paymentService.js';
 
 export const INVESTMENT_AMOUNT_RANGES = [
   'Below ₹5,000',
@@ -304,7 +305,7 @@ export async function updateInvestmentEnquiryStatus({
 }) {
   const response = await fetch(getApiUrl('/api/investment-enquiry'), {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
     body: JSON.stringify({
       id,

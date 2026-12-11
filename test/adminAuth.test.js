@@ -288,3 +288,24 @@ test('admin auth errors do not reveal backend or credential details', () => {
     },
   });
 });
+
+test('admin APIs accept verified X-Admin-Session header when third-party cookies are absent and revoke it on logout', async () => {
+  const mock = createSupabaseMock();
+  const headers = { 'x-admin-session': mock.token };
+  const admin = await requireAdminUser(headers, {
+    env: ENV,
+    createClient: mock.createClient,
+    now: () => NOW,
+  });
+  assert.equal(admin.id, ADMIN_ID);
+
+  await logoutAdmin(headers, {
+    env: ENV,
+    createClient: mock.createClient,
+    now: () => NOW,
+  });
+  await assert.rejects(
+    requireAdminUser(headers, { env: ENV, createClient: mock.createClient, now: () => NOW }),
+    (error) => error instanceof AdminAuthError && error.status === 401
+  );
+});

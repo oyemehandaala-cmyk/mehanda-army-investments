@@ -1,5 +1,6 @@
 import { authService } from './supabaseClient.js';
 import { getApiUrl } from './apiConfig.js';
+import { getAdminAuthHeaders } from './paymentService.js';
 import {
   uploadLoanDocument,
   removeLoanDocument as removeUnifiedLoanDoc,
@@ -47,10 +48,11 @@ export const LOAN_TERMS = {
 };
 
 async function request(path, options = {}, requiresCustomerSession = false) {
-  const headers = {
+  const baseHeaders = {
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
     ...options.headers,
   };
+  const headers = requiresCustomerSession ? baseHeaders : getAdminAuthHeaders(baseHeaders);
   if (requiresCustomerSession) {
     const { accessToken, error } = await authService.getAccessToken();
     if (error || !accessToken) {

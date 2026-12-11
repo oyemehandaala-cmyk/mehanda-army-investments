@@ -1,13 +1,14 @@
 import { getApiUrl } from './apiConfig.js';
+import { getAdminAuthHeaders } from './paymentService.js';
 
 async function request(url, options = {}) {
   const res = await fetch(getApiUrl(url), {
     credentials: 'include',
-    headers: {
+    headers: getAdminAuthHeaders({
       'Content-Type': 'application/json',
       Accept: 'application/json',
       ...(options.headers || {}),
-    },
+    }),
     ...options,
   });
 

@@ -81,6 +81,7 @@ import {
   adminLogin,
   adminLogout,
   fetchAdminData,
+  getAdminAuthHeaders,
   getAdminSession,
   updateAdminPassword,
   updateAdminProfile,
@@ -681,7 +682,7 @@ function ApplicationDetailModal({ app, onClose, onOpenDocModal, onStatusChange, 
     try {
       const res = await fetch(getApiUrl(`/api/admin-notification?applicationId=${encodeURIComponent(appId)}`), {
         credentials: 'include',
-        headers: { 'Accept': 'application/json' },
+        headers: getAdminAuthHeaders({ 'Accept': 'application/json' }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -706,6 +707,7 @@ function ApplicationDetailModal({ app, onClose, onOpenDocModal, onStatusChange, 
     if (targetUid) {
       fetch(getApiUrl(`/api/student-loan-documents?userId=${encodeURIComponent(targetUid)}`), {
         credentials: 'include',
+        headers: getAdminAuthHeaders(),
       })
         .then((r) => r.json())
         .then((data) => {
@@ -849,7 +851,7 @@ function ApplicationDetailModal({ app, onClose, onOpenDocModal, onStatusChange, 
     try {
       const res = await fetch(getApiUrl('/api/admin-notification'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
           applicationId: appId,
@@ -3510,7 +3512,7 @@ function AdminPortalInner({ setCurrentView }) {
     try {
       const res = await fetch(getApiUrl('/api/contact-enquiry'), {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
           id,
@@ -3663,7 +3665,7 @@ function AdminPortalInner({ setCurrentView }) {
       } else {
         const res = await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({
             id: app.rawRecord?.id || app.id,
@@ -3707,7 +3709,7 @@ function AdminPortalInner({ setCurrentView }) {
       } else {
         const res = await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({
             id: app.rawRecord?.id || app.id,
@@ -3751,7 +3753,7 @@ function AdminPortalInner({ setCurrentView }) {
       } else {
         const res = await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({
             id: app.rawRecord?.id || app.id,
@@ -3795,7 +3797,7 @@ function AdminPortalInner({ setCurrentView }) {
       } else {
         await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
           credentials: 'include',
           body: JSON.stringify({
             id: app.rawRecord?.id || app.id,
@@ -4853,9 +4855,18 @@ function AdminPortalInner({ setCurrentView }) {
           <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
             <AdminErrorBoundary>
               {errorMessage && (
-                <div role="alert" className="flex items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-medium text-rose-800 shadow-xs">
-                  <AlertCircle size={16} className="shrink-0 text-rose-600" />
-                  <span>{errorMessage}</span>
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-medium text-rose-800 shadow-xs">
+                  <div className="flex items-center gap-2.5">
+                    <AlertCircle size={16} className="shrink-0 text-rose-600" />
+                    <span>{errorMessage}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadDashboard().catch((e) => setErrorMessage(e?.message || 'Unable to refresh dashboard data.'))}
+                    className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700 transition cursor-pointer"
+                  >
+                    Retry Sync
+                  </button>
                 </div>
               )}
 
@@ -7388,7 +7399,7 @@ function AdminPortalInner({ setCurrentView }) {
               try {
                 const res = await fetch(getApiUrl('/api/contact-enquiry'), {
                   method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
                   credentials: 'include',
                   body: JSON.stringify({
                     id,
