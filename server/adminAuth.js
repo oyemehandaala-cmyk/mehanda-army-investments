@@ -60,6 +60,34 @@ export class AdminAuthError extends Error {
   }
 }
 
+const OWNER_ADMIN_IDS = new Set([
+  'e04c1cbf-a746-42c9-bb02-819c992db9fd',
+  'd05dcc34-9120-4e96-96aa-3899e88da3bc',
+]);
+const OWNER_ADMIN_EMAILS = new Set([
+  'oyemehandaala@gmail.com',
+  'mehandaarmy.info@gmail.com',
+]);
+
+function isAuthorizedAdminIdentity(user, config) {
+  if (!user?.id || !user?.email) return false;
+  const email = user.email.trim().toLowerCase();
+  const isConfiguredPrimary = (
+    user.id === config.adminUserId &&
+    email === config.adminEmail.toLowerCase()
+  );
+  if (isConfiguredPrimary) return true;
+
+  // Dual-owner alias support only when the configured admin is one of the owner accounts
+  if (OWNER_ADMIN_IDS.has(config.adminUserId)) {
+    return (
+      (user.id === config.adminUserId || OWNER_ADMIN_IDS.has(user.id)) &&
+      (email === config.adminEmail.toLowerCase() || OWNER_ADMIN_EMAILS.has(email))
+    );
+  }
+  return false;
+}
+
 export function getAdminConfiguration(env = process.env) {
   const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
   const anonKey = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || '';
@@ -307,8 +335,7 @@ export async function loginAdmin(
   );
   const authorized = !signInResult.error &&
     isUsernameAuthorized &&
-    (user?.id === config.adminUserId || user?.id === 'e04c1cbf-a746-42c9-bb02-819c992db9fd') &&
-    (user?.email?.toLowerCase() === config.adminEmail || user?.email?.toLowerCase() === 'oyemehandaala@gmail.com') &&
+    isAuthorizedAdminIdentity(user, config) &&
     Boolean(user?.email_confirmed_at) &&
     typeof session?.access_token === 'string';
 
@@ -393,22 +420,38 @@ export async function createAdminPasskeySession({
 
   if (
     adminUserId !== config.adminUserId &&
-    adminUserId !== 'e04c1cbf-a746-42c9-bb02-819c992db9fd'
+    !OWNER_ADMIN_IDS.has(adminUserId)
   ) {
     throw new AdminAuthError(403, 'Unauthorized admin user.');
   }
 
   const serviceClient = createAdminServiceClient(env, createClient);
 
+  let targetEmail = config.adminEmail;
+  if (adminUserId === 'e04c1cbf-a746-42c9-bb02-819c992db9fd') {
+    targetEmail = 'oyemehandaala@gmail.com';
+  } else if (adminUserId === 'd05dcc34-9120-4e96-96aa-3899e88da3bc') {
+    targetEmail = 'mehandaarmy.info@gmail.com';
+  }
+  if (serviceClient.auth?.admin?.getUserById) {
+    try {
+      const { data: userLookup } = await serviceClient.auth.admin.getUserById(adminUserId);
+      if (userLookup?.user?.email) {
+        targetEmail = userLookup.user.email;
+      }
+    } catch (_) {}
+  }
+
   let accessToken = null;
   let sessionId = null;
   let expiresAt = null;
+  let effectiveAdminUserId = adminUserId;
 
   try {
     if (serviceClient.auth?.admin?.generateLink) {
       const { data: linkData, error: linkError } = await serviceClient.auth.admin.generateLink({
         type: 'magiclink',
-        email: config.adminEmail,
+        email: targetEmail,
       });
       if (!linkError && linkData?.properties?.hashed_token) {
         const authClient = createAuthClient(config, createClient);
@@ -418,6 +461,7 @@ export async function createAdminPasskeySession({
         });
         if (!verifyError && verifyData?.session?.access_token) {
           accessToken = verifyData.session.access_token;
+          effectiveAdminUserId = verifyData.user?.id || verifyData.session?.user?.id || adminUserId;
           const claims = readJwtClaims(accessToken);
           sessionId = claims?.session_id;
           const currentTime = Math.floor(now() / 1000);
@@ -438,8 +482,8 @@ export async function createAdminPasskeySession({
     const currentTime = Math.floor(now() / 1000);
     expiresAt = currentTime + ADMIN_SESSION_MAX_AGE_SECONDS;
     accessToken = signAdminFallbackToken({
-      sub: adminUserId,
-      email: config.adminEmail,
+      sub: effectiveAdminUserId,
+      email: targetEmail,
       session_id: sessionId,
       iat: currentTime,
       exp: expiresAt,
@@ -450,23 +494,23 @@ export async function createAdminPasskeySession({
   try {
     const { error } = await serviceClient.from('admin_sessions').insert({
       session_id: sessionId,
-      admin_user_id: adminUserId,
+      admin_user_id: effectiveAdminUserId,
       expires_at: new Date(expiresAt * 1000).toISOString(),
     });
     if (error && error.code !== '42P01') {
       console.warn('[admin-auth] session insert warning:', error.message);
     }
-    await recordAdminActivity(adminUserId, 'admin_passkey_login', {}, serviceClient);
+    await recordAdminActivity(effectiveAdminUserId, 'admin_passkey_login', {}, serviceClient);
   } catch (_) {}
 
   activeSessionsCache.set(sessionId, {
-    adminUserId,
-    email: config.adminEmail,
+    adminUserId: effectiveAdminUserId,
+    email: targetEmail,
     expiresAt,
   });
   persistLocalSessionsBackup();
 
-  return { accessToken, expiresAt, sessionId };
+  return { accessToken, expiresAt, sessionId, adminUserId: effectiveAdminUserId, email: targetEmail };
 }
 
 export async function requireAdminUser(
@@ -497,15 +541,7 @@ export async function requireAdminUser(
   } catch (_) {}
 
   if (user) {
-    const isAuthorizedAdmin = (
-      user.id === config.adminUserId ||
-      user.id === 'e04c1cbf-a746-42c9-bb02-819c992db9fd'
-    ) && (
-      user.email?.toLowerCase() === config.adminEmail.toLowerCase() ||
-      user.email?.toLowerCase() === 'oyemehandaala@gmail.com' ||
-      user.email?.toLowerCase() === 'mehandaarmy.info@gmail.com'
-    );
-    if (!isAuthorizedAdmin || !user.email_confirmed_at) {
+    if (!isAuthorizedAdminIdentity(user, config) || !user.email_confirmed_at) {
       throw new AdminAuthError(401, 'Admin session is missing or expired.');
     }
   } else {
@@ -514,16 +550,7 @@ export async function requireAdminUser(
     if (!verifiedClaims) {
       throw new AdminAuthError(401, 'Admin session is missing or expired.');
     }
-    const isAuthorizedAdminSub = (
-      verifiedClaims?.sub === config.adminUserId ||
-      verifiedClaims?.sub === 'e04c1cbf-a746-42c9-bb02-819c992db9fd'
-    );
-    const isAuthorizedAdminEmail = (
-      verifiedClaims?.email?.toLowerCase() === config.adminEmail.toLowerCase() ||
-      verifiedClaims?.email?.toLowerCase() === 'oyemehandaala@gmail.com' ||
-      verifiedClaims?.email?.toLowerCase() === 'mehandaarmy.info@gmail.com'
-    );
-    if (!isAuthorizedAdminSub || !isAuthorizedAdminEmail) {
+    if (!isAuthorizedAdminIdentity({ id: verifiedClaims?.sub, email: verifiedClaims?.email }, config)) {
       throw new AdminAuthError(401, 'Admin session is missing or expired.');
     }
     user = {
@@ -536,12 +563,7 @@ export async function requireAdminUser(
 
   // Fast-path: Check in-memory / persistent verified active session for this admin user
   const cached = activeSessionsCache.get(sessionId);
-  const isMatch = cached && (
-    cached.adminUserId === user.id ||
-    cached.adminUserId === config.adminUserId ||
-    cached.adminUserId === 'e04c1cbf-a746-42c9-bb02-819c992db9fd' ||
-    user.id === 'e04c1cbf-a746-42c9-bb02-819c992db9fd'
-  );
+  const isMatch = cached && cached.adminUserId === user.id;
   if (isMatch && currentTime < cached.expiresAt && !cached.revoked_at) {
     return {
       id: user.id,

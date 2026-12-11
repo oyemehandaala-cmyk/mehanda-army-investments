@@ -4,6 +4,7 @@ import {
   ADMIN_SESSION_COOKIE,
   AdminAuthError,
   adminErrorResponse,
+  createAdminPasskeySession,
   createAdminSessionCookie,
   createExpiredAdminSessionCookie,
   loginAdmin,
@@ -308,4 +309,81 @@ test('admin APIs accept verified X-Admin-Session header when third-party cookies
     requireAdminUser(headers, { env: ENV, createClient: mock.createClient, now: () => NOW }),
     (error) => error instanceof AdminAuthError && error.status === 401
   );
+});
+
+test('createAdminPasskeySession aligns admin_sessions user id with verified token user even when owner emails differ', async () => {
+  const OWNER_ID = 'e04c1cbf-a746-42c9-bb02-819c992db9fd';
+  const SECONDARY_ID = 'd05dcc34-9120-4e96-96aa-3899e88da3bc';
+  const PASSKEY_SID = '123e4567-e89b-42d3-a456-426614174099';
+  const passkeyJwt = createJwt({ sessionId: PASSKEY_SID });
+  const insertedSessions = [];
+
+  const mockEnv = {
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_PUBLISHABLE_KEY: 'public-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+    ADMIN_LOGIN_EMAIL: 'mehandaarmy.info@gmail.com',
+    ADMIN_USER_ID: OWNER_ID,
+  };
+
+  const mockCreateClient = () => ({
+    from: (table) => ({
+      insert: async (row) => {
+        if (table === 'admin_sessions') insertedSessions.push(row);
+        return { error: null };
+      },
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            is: () => ({
+              gt: () => ({
+                maybeSingle: async () => ({
+                  data: insertedSessions.some((r) => r.session_id === PASSKEY_SID && r.admin_user_id === OWNER_ID)
+                    ? { session_id: PASSKEY_SID }
+                    : null,
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    }),
+    auth: {
+      getUser: async () => ({
+        data: { user: { id: OWNER_ID, email: 'oyemehandaala@gmail.com', email_confirmed_at: '2026-01-01T00:00:00Z' } },
+        error: null,
+      }),
+      verifyOtp: async ({ token_hash }) => ({
+        data: {
+          user: { id: token_hash === 'oyemehandaala@gmail.com' ? OWNER_ID : SECONDARY_ID, email: token_hash },
+          session: { access_token: passkeyJwt, expires_at: Math.floor(NOW / 1000) + 1800 },
+        },
+        error: null,
+      }),
+      admin: {
+        getUserById: async (id) => ({
+          data: { user: { id, email: id === OWNER_ID ? 'oyemehandaala@gmail.com' : 'mehandaarmy.info@gmail.com' } },
+          error: null,
+        }),
+        generateLink: async ({ email }) => ({
+          data: { properties: { hashed_token: email } },
+          error: null,
+        }),
+      },
+    },
+  });
+
+  const sess = await createAdminPasskeySession({
+    adminUserId: OWNER_ID,
+    dependencies: { env: mockEnv, createClient: mockCreateClient, now: () => NOW },
+  });
+  assert.equal(sess.adminUserId, OWNER_ID);
+  assert.equal(insertedSessions[0].admin_user_id, OWNER_ID);
+
+  const verified = await requireAdminUser(
+    { 'x-admin-session': sess.accessToken },
+    { env: mockEnv, createClient: mockCreateClient, now: () => NOW }
+  );
+  assert.equal(verified.id, OWNER_ID);
 });

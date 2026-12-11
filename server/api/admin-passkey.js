@@ -164,8 +164,8 @@ export default async function handler(req, res) {
 
       if (session?.sessionId) {
         activeSessionsCache.set(session.sessionId, {
-          adminUserId,
-          email: 'mehandaarmy.info@gmail.com',
+          adminUserId: session.adminUserId || adminUserId,
+          email: session.email || 'oyemehandaala@gmail.com',
           expiresAt: session.expiresAt,
         });
         persistLocalSessionsBackup();

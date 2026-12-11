@@ -3265,12 +3265,7 @@ function AdminPortalInner({ setCurrentView }) {
     setErrorMessage('');
     try {
       const result = await authenticateWithPasskey();
-      let session = null;
-      try {
-        session = await getAdminSession();
-      } catch (_) {
-        session = { expiresAt: result?.expiresAt, name: 'Deepak Jangra' };
-      }
+      const session = await getAdminSession();
       setIsAuthenticated(true);
       setSessionExpiresAt(session?.expiresAt || result?.expiresAt || (Math.floor(Date.now() / 1000) + 1800));
       setCurrentView('admin-dashboard');
@@ -4862,7 +4857,14 @@ function AdminPortalInner({ setCurrentView }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => loadDashboard().catch((e) => setErrorMessage(e?.message || 'Unable to refresh dashboard data.'))}
+                    onClick={() => loadDashboard().catch((e) => {
+                      if (e?.status === 401) {
+                        setIsAuthenticated(false);
+                        setDashboard(null);
+                        setCurrentView('admin-login');
+                      }
+                      setErrorMessage(e?.message || 'Unable to refresh dashboard data.');
+                    })}
                     className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700 transition cursor-pointer"
                   >
                     Retry Sync
