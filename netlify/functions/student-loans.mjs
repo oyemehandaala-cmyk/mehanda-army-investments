@@ -20,7 +20,7 @@ export async function handler(event) {
     const rawBody = event.isBase64Encoded
       ? Buffer.from(event.body || '', 'base64').toString('utf8')
       : event.body || '';
-    if (rawBody.length > 8192) {
+    if (rawBody.length > 262144) {
       throw new Error('Request body is too large.');
     }
     const body = rawBody ? JSON.parse(rawBody) : {};

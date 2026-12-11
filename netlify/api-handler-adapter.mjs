@@ -38,8 +38,16 @@ export function createApiHandler(apiHandler) {
       },
     };
 
+    const query = event.queryStringParameters && typeof event.queryStringParameters === 'object'
+      ? event.queryStringParameters
+      : {};
+    const searchString = new URLSearchParams(query).toString();
+    const requestUrl = event.rawUrl || `${event.path || '/api'}${searchString ? `?${searchString}` : ''}`;
+
     await apiHandler({
       method: event.httpMethod,
+      url: requestUrl,
+      query,
       headers,
       body,
       rawBody: event.isBase64Encoded
@@ -52,6 +60,7 @@ export function createApiHandler(apiHandler) {
       headers: {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
         ...responseHeaders,
       },
       body: responseBody,

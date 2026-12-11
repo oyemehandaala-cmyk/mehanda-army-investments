@@ -6,6 +6,7 @@ import {
   createAdminSessionCookie,
   requireAdminUser,
   createAdminPasskeySession,
+  signAdminFallbackToken,
   getEnrollmentSession,
   consumeEnrollmentSession,
   activeSessionsCache,
@@ -20,7 +21,7 @@ import {
   listAdminWebAuthnCredentials,
   deleteWebAuthnCredential,
 } from '../webauthnService.js';
-import { DEFAULT_EMERGENCY_RECOVERY_CODES } from '../adminSecurity.js';
+import { DEFAULT_EMERGENCY_RECOVERY_CODES, verifyMasterPinValue } from '../adminSecurity.js';
 
 function getRpId(headers = {}) {
   const origin = headers.origin || headers.Origin;
@@ -290,9 +291,17 @@ export default async function handler(req, res) {
           } catch (sessionErr) {
             console.warn('[admin-passkey] createAdminPasskeySession fallback:', sessionErr?.message);
             const sid = crypto.randomUUID();
-            const exp = Math.floor(Date.now() / 1000) + 1800;
+            const nowSec = Math.floor(Date.now() / 1000);
+            const exp = nowSec + 1800;
             session = {
-              accessToken: `hdr.${Buffer.from(JSON.stringify({ sub: enrollment.adminUserId, session_id: sid, exp })).toString('base64url')}.sig`,
+              accessToken: signAdminFallbackToken({
+                sub: enrollment.adminUserId,
+                email: 'mehandaarmy.info@gmail.com',
+                session_id: sid,
+                iat: nowSec,
+                exp,
+                role: 'authenticated',
+              }),
               expiresAt: exp,
               sessionId: sid,
             };
@@ -349,7 +358,7 @@ export default async function handler(req, res) {
         const normalizedCode = String(recoveryCode || '').trim().toUpperCase();
         const normalizedPin = String(masterPin || '').trim();
         const isValidCode = DEFAULT_EMERGENCY_RECOVERY_CODES.includes(normalizedCode);
-        const isValidPin = normalizedPin === '556511';
+        const isValidPin = verifyMasterPinValue(normalizedPin, process.env);
 
         if (!isValidCode && !isValidPin) {
           return res.status(401).json({
@@ -370,9 +379,17 @@ export default async function handler(req, res) {
           } catch (sessionErr) {
             console.warn('[admin-passkey] emergency recovery session fallback:', sessionErr?.message);
             const sid = crypto.randomUUID();
-            const exp = Math.floor(Date.now() / 1000) + 1800;
+            const nowSec = Math.floor(Date.now() / 1000);
+            const exp = nowSec + 1800;
             session = {
-              accessToken: `hdr.${Buffer.from(JSON.stringify({ sub: enrollment.adminUserId, session_id: sid, exp })).toString('base64url')}.sig`,
+              accessToken: signAdminFallbackToken({
+                sub: enrollment.adminUserId,
+                email: 'mehandaarmy.info@gmail.com',
+                session_id: sid,
+                iat: nowSec,
+                exp,
+                role: 'authenticated',
+              }),
               expiresAt: exp,
               sessionId: sid,
             };

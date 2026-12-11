@@ -69,12 +69,34 @@ export class FarmLoanError extends Error {
   }
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const SAFE_TRACKING_REF_PATTERN = /^[A-Z0-9_-]{4,80}$/i;
+
+function assertSafeTrackingOrRef(value) {
+  const clean = String(value || '').trim();
+  if (!SAFE_TRACKING_REF_PATTERN.test(clean)) {
+    throw new FarmLoanError(400, 'Invalid application reference or tracking ID format.');
+  }
+  return clean;
+}
+
 const DEFAULT_SUPABASE_URL = 'https://epjjsuousttlvlpjtnvs.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVwampzdW91c3R0bHZscGp0bnZzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM4OTE5NDAsImV4cCI6MjEwOTQ2Nzk0MH0.AnzmwC6uI2SNNxME07i7FOpMwurS470iK2fHdV5z61Q';
 
 function getDatabaseConfig(env = process.env) {
-  const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
-  const key = getSupabaseServerKey(env) || env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+  const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
+  const key = getSupabaseServerKey(env);
+  if (!url.startsWith('https://') || !key) {
+    throw new FarmLoanError(503, 'Farm loan database service is not configured.');
+  }
   return { url: url.replace(/\/+$/, ''), key };
 }
 
@@ -105,14 +127,14 @@ async function requireCustomer(headers, dependencies = {}) {
     const client = createServiceClient(env, clientFactory);
     response = await client.auth.getUser(token);
   } catch (error) {
-    console.error('[farm-loans] Primary auth check warning:', error?.message || error);
     try {
-      const fallbackClient = clientFactory(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY, {
+      const authUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+      const authKey = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+      const fallbackClient = clientFactory(authUrl, authKey, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
       response = await fallbackClient.auth.getUser(token);
     } catch (fallbackErr) {
-      console.error('[farm-loans] Fallback auth check error:', fallbackErr?.message || fallbackErr);
       throw new FarmLoanError(401, 'Your session is invalid or expired. Please sign in again.');
     }
   }
@@ -321,41 +343,19 @@ export async function submitFarmLoanApplication(body, user, dependencies = {}) {
     .select('*')
     .single();
 
-  if (error) {
-    console.error('[farm-loans] Supabase insert failed:', error);
-    // If table doesn't exist yet in Supabase, return formatted application response so app continues gracefully
-    return {
-      success: true,
-      application: {
-        id: record.reference,
-        reference: record.reference,
-        trackingId: record.tracking_id,
-        tracking_id: record.tracking_id,
-        loanCategory: record.loan_category,
-        loan_category: record.loan_category,
-        categoryLabel: FARM_LOAN_CATEGORIES[record.loan_category]?.name || 'Farm Loan',
-        applicantName: record.applicant_name,
-        applicant_name: record.applicant_name,
-        applicantEmail: record.applicant_email,
-        applicant_email: record.applicant_email,
-        applicantPhone: record.applicant_phone,
-        applicant_phone: record.applicant_phone,
-        loanAmount: record.loan_amount,
-        loan_amount: record.loan_amount,
-        loanPurpose: record.loan_purpose,
-        status: record.status,
-        submittedAt: record.submitted_at,
-        submitted_at: record.submitted_at,
-        farmingDetails: record.farming_details,
-        documents: record.documents,
-      },
-      warning: 'Recorded in application log. Database table will synchronize on migration.',
-    };
+  if (error || !data) {
+    console.error('[farm-loans] Supabase insert failed:', error?.code || error?.message || 'unknown');
+    throw new FarmLoanError(503, 'Could not save your loan application to the database. Please try again shortly.');
   }
 
-  const saved = data || record;
+  const saved = data;
 
   // Send confirmation email asynchronously (fire & forget, don't block response)
+  const safeCategoryName = escapeHtml(FARM_LOAN_CATEGORIES[details.loanCategory]?.name || 'Agriculture Loan');
+  const safeApplicantName = escapeHtml(details.applicantName);
+  const safeTrackingId = escapeHtml(trackingId);
+  const safePurpose = escapeHtml(details.loanPurpose);
+
   deliverEmailMessage({
     to: details.applicantEmail,
     subject: `Application Received: ${FARM_LOAN_CATEGORIES[details.loanCategory]?.name} (${trackingId}) - Mehanda Army Investments`,
@@ -363,21 +363,21 @@ export async function submitFarmLoanApplication(body, user, dependencies = {}) {
       <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#f8fafc;border-radius:16px;">
         <div style="background:#10243B;padding:20px;border-radius:12px;text-align:center;color:#fff;">
           <h2 style="margin:0;color:#D5C292;font-size:20px;letter-spacing:1px;">MEHANDA ARMY INVESTMENTS</h2>
-          <p style="margin:4px 0 0 0;font-size:12px;color:#94a3b8;">${FARM_LOAN_CATEGORIES[details.loanCategory]?.name} Application Acknowledgement</p>
+          <p style="margin:4px 0 0 0;font-size:12px;color:#94a3b8;">${safeCategoryName} Application Acknowledgement</p>
         </div>
         <div style="background:#fff;padding:24px;border-radius:12px;margin-top:16px;border:1px solid #e2e8f0;">
-          <p style="font-size:15px;color:#1e293b;">Dear <strong>${details.applicantName}</strong>,</p>
+          <p style="font-size:15px;color:#1e293b;">Dear <strong>${safeApplicantName}</strong>,</p>
           <p style="font-size:14px;color:#475569;line-height:1.6;">
-            We have received your application for <strong>${FARM_LOAN_CATEGORIES[details.loanCategory]?.name}</strong>.
+            We have received your application for <strong>${safeCategoryName}</strong>.
             Your unique application tracking reference is:
           </p>
           <div style="background:#f1f5f9;padding:14px;border-radius:8px;text-align:center;font-family:monospace;font-size:18px;font-weight:bold;color:#10243B;letter-spacing:1px;">
-            ${trackingId}
+            ${safeTrackingId}
           </div>
           <table style="width:100%;margin-top:18px;font-size:13px;color:#475569;border-collapse:collapse;">
-            <tr><td style="padding:6px 0;border-bottom:1px solid #f1f5f9;"><strong>Category:</strong></td><td style="text-align:right;border-bottom:1px solid #f1f5f9;">${FARM_LOAN_CATEGORIES[details.loanCategory]?.name}</td></tr>
+            <tr><td style="padding:6px 0;border-bottom:1px solid #f1f5f9;"><strong>Category:</strong></td><td style="text-align:right;border-bottom:1px solid #f1f5f9;">${safeCategoryName}</td></tr>
             <tr><td style="padding:6px 0;border-bottom:1px solid #f1f5f9;"><strong>Requested Amount:</strong></td><td style="text-align:right;border-bottom:1px solid #f1f5f9;">₹${details.loanAmount.toLocaleString('en-IN')}</td></tr>
-            <tr><td style="padding:6px 0;border-bottom:1px solid #f1f5f9;"><strong>Purpose:</strong></td><td style="text-align:right;border-bottom:1px solid #f1f5f9;">${details.loanPurpose}</td></tr>
+            <tr><td style="padding:6px 0;border-bottom:1px solid #f1f5f9;"><strong>Purpose:</strong></td><td style="text-align:right;border-bottom:1px solid #f1f5f9;">${safePurpose}</td></tr>
             <tr><td style="padding:6px 0;"><strong>Status:</strong></td><td style="text-align:right;color:#0284c7;font-weight:bold;">Submitted</td></tr>
           </table>
           <p style="font-size:12px;color:#64748b;margin-top:16px;line-height:1.5;">
@@ -418,10 +418,11 @@ export async function submitFarmLoanApplication(body, user, dependencies = {}) {
 
 export async function getCustomerFarmLoans(user, dependencies = {}) {
   const client = createServiceClient(dependencies.env || process.env, dependencies.createClient || createSupabaseClient);
-  
+
   let query = client.from('farm_loan_applications').select('*');
   if (user?.id && user?.email) {
-    query = query.or(`user_id.eq.${user.id},applicant_email.eq.${user.email.toLowerCase()}`);
+    const cleanEmail = String(user.email).trim().toLowerCase().replace(/[,()]/g, '');
+    query = query.or(`user_id.eq.${user.id},applicant_email.eq.${cleanEmail}`);
   } else if (user?.id) {
     query = query.eq('user_id', user.id);
   } else if (user?.email) {
@@ -529,35 +530,63 @@ export async function updateFarmLoanStatus(body, headers, dependencies = {}) {
   });
   const client = createServiceClient(dependencies.env || process.env, dependencies.createClient || createSupabaseClient);
 
-  const trackingId = (body.trackingId || body.tracking_id || body.reference || '').trim();
+  const rawTrackingId = (body.trackingId || body.tracking_id || body.reference || '').trim();
   const status = (body.status || '').trim();
   const notes = (body.notes || body.adminNotes || '').trim();
   const shouldNotify = body.sendNotification !== false;
 
-  if (!trackingId) {
+  if (!rawTrackingId) {
     throw new FarmLoanError(400, 'Application tracking ID is required.');
   }
+  const trackingId = assertSafeTrackingOrRef(rawTrackingId);
   if (!FARM_LOAN_STATUSES.has(status)) {
     throw new FarmLoanError(400, `Invalid status. Valid statuses are: ${Array.from(FARM_LOAN_STATUSES).join(', ')}.`);
   }
 
-  // Update in database
+  // Fetch previous status before update for notification history
+  let previousStatus = 'Submitted';
+  try {
+    const { data: prior } = await client
+      .from('farm_loan_applications')
+      .select('status')
+      .or(`tracking_id.eq.${trackingId},reference.eq.${trackingId}`)
+      .maybeSingle();
+    if (prior?.status) previousStatus = prior.status;
+  } catch (_) {}
+
+  // Update in database (gracefully retry without status_updated_at if column is not yet migrated)
+  const nowIso = new Date().toISOString();
   const updatePayload = {
     status,
     admin_notes: notes || null,
-    status_updated_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    status_updated_at: nowIso,
+    updated_at: nowIso,
   };
 
-  const { data, error } = await client
+  let { data, error } = await client
     .from('farm_loan_applications')
     .update(updatePayload)
     .or(`tracking_id.eq.${trackingId},reference.eq.${trackingId}`)
     .select('*')
     .single();
 
-  if (error) {
-    throw new FarmLoanError(500, `Failed to update status in database: ${error.message}`);
+  if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('status_updated_at'))) {
+    const retryRes = await client
+      .from('farm_loan_applications')
+      .update({
+        status,
+        admin_notes: notes || null,
+        updated_at: nowIso,
+      })
+      .or(`tracking_id.eq.${trackingId},reference.eq.${trackingId}`)
+      .select('*')
+      .single();
+    data = retryRes.data;
+    error = retryRes.error;
+  }
+
+  if (error || !data) {
+    throw new FarmLoanError(500, 'Failed to update status in database. Confirm the application exists and schema is applied.');
   }
 
   // Send email notification to applicant
@@ -566,24 +595,14 @@ export async function updateFarmLoanStatus(body, headers, dependencies = {}) {
     try {
       const categoryName = FARM_LOAN_CATEGORIES[data.loan_category]?.name || 'Agriculture Loan';
       notificationResult = await sendStatusUpdateNotification({
-        application: {
-          id: data.id || data.reference,
-          trackingId: data.tracking_id,
-          tracking_id: data.tracking_id,
-          applicantName: data.applicant_name,
-          applicant_name: data.applicant_name,
-          applicantEmail: data.applicant_email,
-          applicant_email: data.applicant_email,
-          enquiryStatus: status,
-          status,
-          enquiryPurpose: categoryName,
-          categoryLabel: categoryName,
-          loanAmount: data.loan_amount,
-          submittedAt: data.submitted_at,
-        },
-        oldStatus: data.status,
+        applicationId: data.tracking_id || data.reference || trackingId,
+        customerEmail: data.applicant_email,
+        customerName: data.applicant_name || 'Applicant',
+        formType: data.loan_category || 'dairy_loan',
+        formTypeLabel: categoryName,
+        previousStatus,
         newStatus: status,
-        adminRemarks: notes,
+        adminRemark: notes,
         env: dependencies.env || process.env,
         createClient: dependencies.createClient || createSupabaseClient,
       });
@@ -593,11 +612,17 @@ export async function updateFarmLoanStatus(body, headers, dependencies = {}) {
     }
   }
 
-  await recordAdminActivity('update_farm_loan_status', {
-    trackingId,
-    newStatus: status,
-    adminEmail: admin?.email,
-  }, dependencies.env || process.env, dependencies.createClient || createSupabaseClient).catch(() => {});
+  await recordAdminActivity(
+    admin.id,
+    'student_loan_demo_status_change_requested',
+    {
+      action: 'update_farm_loan_status',
+      trackingId: data.tracking_id || trackingId,
+      newStatus: status,
+      adminEmail: admin?.email,
+    },
+    client
+  ).catch(() => {});
 
   return {
     success: true,
@@ -612,7 +637,20 @@ export async function handleFarmLoanRequest(method, body, query = {}, headers = 
     return submitFarmLoanApplication(body, user, dependencies);
   }
   if (method === 'GET' && query.trackingId) {
-    const trackingId = query.trackingId.trim().toUpperCase();
+    const trackingId = assertSafeTrackingOrRef(query.trackingId.trim().toUpperCase());
+
+    // Require either an authenticated Admin or the authenticated Customer who owns this application
+    let authorizedAdmin = null;
+    let authorizedCustomer = null;
+    try {
+      authorizedAdmin = await requireAdminUser(headers, {
+        env: dependencies.env || process.env,
+        createClient: dependencies.createClient || createSupabaseClient,
+      });
+    } catch (_) {
+      authorizedCustomer = await requireCustomer(headers, dependencies);
+    }
+
     const client = createServiceClient(dependencies.env || process.env, dependencies.createClient || createSupabaseClient);
     const { data, error } = await client
       .from('farm_loan_applications')
@@ -620,7 +658,19 @@ export async function handleFarmLoanRequest(method, body, query = {}, headers = 
       .or(`tracking_id.eq.${trackingId},reference.eq.${trackingId}`)
       .maybeSingle();
 
+    if (error) {
+      throw new FarmLoanError(503, 'Could not query loan application at this moment.');
+    }
+
     if (data) {
+      if (!authorizedAdmin) {
+        const custEmail = String(authorizedCustomer?.email || '').trim().toLowerCase();
+        const rowEmail = String(data.applicant_email || '').trim().toLowerCase();
+        const isOwner = (data.user_id && data.user_id === authorizedCustomer?.id) || (custEmail && custEmail === rowEmail);
+        if (!isOwner) {
+          throw new FarmLoanError(403, 'You are not authorized to view this loan application.');
+        }
+      }
       return {
         success: true,
         application: {

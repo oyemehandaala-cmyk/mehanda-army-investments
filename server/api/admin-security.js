@@ -12,6 +12,7 @@ import {
   unlockSecurityTarget,
   emergencyRecoveryUnlock,
   recordPinAttempt,
+  verifyMasterPinValue,
   DEFAULT_EMERGENCY_RECOVERY_CODES,
 } from '../adminSecurity.js';
 
@@ -106,12 +107,12 @@ export default async function handler(req, res) {
         return res.status(200).json(result);
       }
 
-      // 6-Digit Master Security PIN Verification (Security Shield & Settings Gate)
+      // 6-Digit Master Security PIN Verification (Requires Authenticated Admin Session)
       if (action === 'verify-pin') {
         assertSameOrigin(headers);
+        await requireAdminUser(headers);
         const { pin, attemptNumber } = body;
-        const MASTER_PIN = '556511';
-        const isCorrect = String(pin || '').trim() === MASTER_PIN;
+        const isCorrect = verifyMasterPinValue(pin, process.env);
         const result = await recordPinAttempt({
           clientIp,
           userAgent: headers['user-agent'] || '',

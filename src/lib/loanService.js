@@ -235,7 +235,8 @@ export async function getCustomerFarmLoans() {
       if (user) {
         let query = supabase.from('farm_loan_applications').select('*');
         if (user.id && user.email) {
-          query = query.or(`user_id.eq.${user.id},applicant_email.eq.${user.email.toLowerCase()}`);
+          const safeEmail = String(user.email).trim().toLowerCase().replace(/[,()]/g, '');
+          query = query.or(`user_id.eq.${user.id},applicant_email.eq.${safeEmail}`);
         } else if (user.id) {
           query = query.eq('user_id', user.id);
         } else if (user.email) {
@@ -356,13 +357,30 @@ export async function getAllCustomerLoanApplications() {
 }
 
 /**
- * Admin: Update Farm Loan Status
+ * Admin: Update Farm Loan Status (uses HttpOnly admin session cookie)
  */
 export async function updateFarmLoanStatus(body) {
-  const result = await authorizedRequest('/api/farm-loans', {
+  const response = await fetch(getApiUrl('/api/farm-loans'), {
     method: 'PATCH',
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify(body),
   });
+
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error('The farm loan server returned an invalid response.');
+  }
+
+  if (!response.ok || !result?.success) {
+    throw new Error(result?.error || 'Could not update farm loan application status.');
+  }
+
   return result;
 }
 
@@ -389,10 +407,20 @@ export async function trackLoanByTrackingId(trackingId, existingApplications = [
     }
   }
 
+  const headers = { 'Content-Type': 'application/json' };
+  try {
+    const { accessToken } = await authService.getAccessToken();
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+  } catch {}
+
   // 2. Query Farm / Multi-Category Loan endpoint
   try {
-    const res = await fetch(`/api/farm-loans?trackingId=${encodeURIComponent(query)}`, {
-      headers: { 'Content-Type': 'application/json' },
+    const res = await fetch(getApiUrl(`/api/farm-loans?trackingId=${encodeURIComponent(query)}`), {
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
     });
     if (res.ok) {
       const json = await res.json();
@@ -404,8 +432,10 @@ export async function trackLoanByTrackingId(trackingId, existingApplications = [
 
   // 3. Fallback: Query Student Loan endpoint
   try {
-    const res2 = await fetch(`/api/student-loans?trackingId=${encodeURIComponent(query)}`, {
-      headers: { 'Content-Type': 'application/json' },
+    const res2 = await fetch(getApiUrl(`/api/student-loans?trackingId=${encodeURIComponent(query)}`), {
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
     });
     if (res2.ok) {
       const json2 = await res2.json();

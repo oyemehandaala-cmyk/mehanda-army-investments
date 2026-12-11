@@ -58,8 +58,11 @@ const DEFAULT_SUPABASE_URL = 'https://epjjsuousttlvlpjtnvs.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVwampzdW91c3R0bHZscGp0bnZzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM4OTE5NDAsImV4cCI6MjEwOTQ2Nzk0MH0.AnzmwC6uI2SNNxME07i7FOpMwurS470iK2fHdV5z61Q';
 
 function getDatabaseConfig(env = process.env) {
-  const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
-  const key = getSupabaseServerKey(env) || env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+  const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
+  const key = getSupabaseServerKey(env);
+  if (!url.startsWith('https://') || !key) {
+    throw new StudentLoanError(503, 'Student loan test enquiries are temporarily unavailable.');
+  }
   return { url: url.replace(/\/+$/, ''), key };
 }
 
@@ -90,14 +93,14 @@ async function requireCustomer(headers, dependencies = {}) {
     const client = createServiceClient(env, clientFactory);
     response = await client.auth.getUser(token);
   } catch (error) {
-    console.error('[student-loan] Primary auth check warning:', error?.message || error);
     try {
-      const fallbackClient = clientFactory(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY, {
+      const authUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+      const authKey = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+      const fallbackClient = clientFactory(authUrl, authKey, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
       response = await fallbackClient.auth.getUser(token);
     } catch (fallbackErr) {
-      console.error('[student-loan] Fallback auth check error:', fallbackErr?.message || fallbackErr);
       throw new StudentLoanError(401, 'Your session is invalid or expired. Please sign in again.');
     }
   }
@@ -105,6 +108,9 @@ async function requireCustomer(headers, dependencies = {}) {
   const user = response?.data?.user;
   if (response?.error || !user) {
     throw new StudentLoanError(401, 'Your session is invalid or expired. Please sign in again.');
+  }
+  if (!user.email || !user.email_confirmed_at) {
+    throw new StudentLoanError(403, 'Verify your registered email before submitting or tracking an enquiry.');
   }
   return user;
 }

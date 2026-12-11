@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseServerKey } from './supabaseServerKey.js';
 import {
@@ -97,6 +97,47 @@ function getTokenFromCookie(headers = {}) {
     return decodeURIComponent(sessionCookie.slice(ADMIN_SESSION_COOKIE.length + 1));
   } catch {
     return '';
+  }
+}
+
+const EPHEMERAL_RUNTIME_SECRET = randomBytes(32).toString('hex');
+
+function getFallbackSigningSecret(env = process.env) {
+  const baseSecret = env.ADMIN_SESSION_SECRET || getSupabaseServerKey(env) || env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || EPHEMERAL_RUNTIME_SECRET;
+  return createHash('sha256').update(`mai-admin-hs256:${baseSecret}`).digest();
+}
+
+export function signAdminFallbackToken(payload, env = process.env) {
+  const secret = getFallbackSigningSecret(env);
+  if (!secret) {
+    throw new AdminAuthError(503, 'Admin session signing secret is unavailable.');
+  }
+  const headerPart = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payloadPart = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signingInput = `${headerPart}.${payloadPart}`;
+  const sigPart = createHmac('sha256', secret).update(signingInput).digest('base64url');
+  return `${signingInput}.${sigPart}`;
+}
+
+export function verifyAdminFallbackToken(token, env = process.env) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  const secret = getFallbackSigningSecret(env);
+  if (!secret) return null;
+
+  try {
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    if (header?.alg !== 'HS256') return null;
+    const signingInput = `${parts[0]}.${parts[1]}`;
+    const expectedSig = createHmac('sha256', secret).update(signingInput).digest();
+    const providedSig = Buffer.from(parts[2], 'base64url');
+    if (expectedSig.length !== providedSig.length || !timingSafeEqual(expectedSig, providedSig)) {
+      return null;
+    }
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
   }
 }
 
@@ -388,16 +429,14 @@ export async function createAdminPasskeySession({
     sessionId = cryptoModule.randomUUID();
     const currentTime = Math.floor(now() / 1000);
     expiresAt = currentTime + ADMIN_SESSION_MAX_AGE_SECONDS;
-    const headerPart = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
-    const payloadPart = Buffer.from(JSON.stringify({
+    accessToken = signAdminFallbackToken({
       sub: adminUserId,
       email: config.adminEmail,
       session_id: sessionId,
       iat: currentTime,
       exp: expiresAt,
       role: 'authenticated',
-    })).toString('base64url');
-    accessToken = `${headerPart}.${payloadPart}.signature`;
+    }, env);
   }
 
   try {
@@ -462,22 +501,26 @@ export async function requireAdminUser(
       throw new AdminAuthError(401, 'Admin session is missing or expired.');
     }
   } else {
-    // If GoTrue rejected token (e.g. server-minted passkey session), validate claims
+    // Only accept a non-GoTrue token if it carries a valid server HS256 HMAC signature (never alg:none)
+    const verifiedClaims = verifyAdminFallbackToken(token, env);
+    if (!verifiedClaims) {
+      throw new AdminAuthError(401, 'Admin session is missing or expired.');
+    }
     const isAuthorizedAdminSub = (
-      claims?.sub === config.adminUserId ||
-      claims?.sub === 'e04c1cbf-a746-42c9-bb02-819c992db9fd'
+      verifiedClaims?.sub === config.adminUserId ||
+      verifiedClaims?.sub === 'e04c1cbf-a746-42c9-bb02-819c992db9fd'
     );
     const isAuthorizedAdminEmail = (
-      claims?.email?.toLowerCase() === config.adminEmail.toLowerCase() ||
-      claims?.email?.toLowerCase() === 'oyemehandaala@gmail.com' ||
-      claims?.email?.toLowerCase() === 'mehandaarmy.info@gmail.com'
+      verifiedClaims?.email?.toLowerCase() === config.adminEmail.toLowerCase() ||
+      verifiedClaims?.email?.toLowerCase() === 'oyemehandaala@gmail.com' ||
+      verifiedClaims?.email?.toLowerCase() === 'mehandaarmy.info@gmail.com'
     );
     if (!isAuthorizedAdminSub || !isAuthorizedAdminEmail) {
       throw new AdminAuthError(401, 'Admin session is missing or expired.');
     }
     user = {
-      id: claims.sub,
-      email: claims.email,
+      id: verifiedClaims.sub,
+      email: verifiedClaims.email,
       email_confirmed_at: new Date().toISOString(),
       user_metadata: {},
     };

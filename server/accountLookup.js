@@ -69,11 +69,23 @@ export async function findUserByEmail({
   }
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function buildPasswordResetEmailHtml({ email, actionLink, emailOtp = null }) {
-  const otpBlock = emailOtp ? `
+  const safeEmail = escapeHtml(email);
+  const safeActionLink = escapeHtml(actionLink);
+  const safeOtp = emailOtp ? escapeHtml(emailOtp) : null;
+  const otpBlock = safeOtp ? `
       <div style="background: #f8fafc; border: 1px dashed #876A2E; border-radius: 12px; padding: 16px; margin: 20px 0; text-align: center;">
         <p style="margin: 0 0 6px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #64748b; font-weight: 600;">Or Enter 6-Digit Recovery OTP</p>
-        <div style="font-size: 26px; font-weight: 800; letter-spacing: 6px; color: #10243B; font-family: monospace;">${emailOtp}</div>
+        <div style="font-size: 26px; font-weight: 800; letter-spacing: 6px; color: #10243B; font-family: monospace;">${safeOtp}</div>
       </div>
   ` : '';
 
@@ -93,11 +105,11 @@ export function buildPasswordResetEmailHtml({ email, actionLink, emailOtp = null
     <div style="padding: 32px 24px;">
       <h2 style="font-size: 18px; font-weight: 700; color: #0f172a; margin-top: 0; margin-bottom: 8px;">Reset Your Password</h2>
       <p style="font-size: 14px; line-height: 1.6; color: #475569; margin-top: 0;">
-        We received a request to reset the password for your Mehanda Army Investments account (<strong>${email}</strong>).
+        We received a request to reset the password for your Mehanda Army Investments account (<strong>${safeEmail}</strong>).
       </p>
       
       <div style="margin: 28px 0; text-align: center;">
-        <a href="${actionLink}" style="display: inline-block; background: #10243B; color: #d4af37; border: 2px solid #876A2E; border-radius: 12px; padding: 14px 28px; font-size: 15px; font-weight: 700; text-decoration: none; letter-spacing: 0.5px; box-shadow: 0 4px 12px rgba(16, 36, 59, 0.15);">
+        <a href="${safeActionLink}" style="display: inline-block; background: #10243B; color: #d4af37; border: 2px solid #876A2E; border-radius: 12px; padding: 14px 28px; font-size: 15px; font-weight: 700; text-decoration: none; letter-spacing: 0.5px; box-shadow: 0 4px 12px rgba(16, 36, 59, 0.15);">
           Reset My Password →
         </a>
       </div>

@@ -43,7 +43,7 @@ SET public = false,
 -- 2. STORAGE RLS POLICIES FOR LOAN DOCUMENTS
 -- ------------------------------------------------------------------------------
 
--- Allow authenticated users to upload documents into their own folder ({user_id}/*)
+-- Allow authenticated users to upload documents strictly into their own folder ({user_id}/*)
 DROP POLICY IF EXISTS "Customers upload own student loan documents" ON storage.objects;
 CREATE POLICY "Customers upload own student loan documents"
 ON storage.objects
@@ -51,10 +51,7 @@ FOR INSERT
 TO authenticated
 WITH CHECK (
   bucket_id IN ('student-loan-id-proofs', 'loan-documents')
-  AND (
-    (storage.foldername(name))[1] = (select auth.uid())::text
-    OR (storage.foldername(name))[1] = 'guest'
-  )
+  AND (storage.foldername(name))[1] = (select auth.uid())::text
 );
 
 -- Allow authenticated users to read their own documents
@@ -109,9 +106,15 @@ CREATE TABLE IF NOT EXISTS public.farm_loan_applications (
     status IN ('Submitted', 'Pending', 'Under Review', 'Approved', 'Rejected', 'Completed')
   ),
   admin_notes text,
+  rejection_reason text,
+  status_updated_at timestamptz,
   submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+ALTER TABLE public.farm_loan_applications
+  ADD COLUMN IF NOT EXISTS rejection_reason text,
+  ADD COLUMN IF NOT EXISTS status_updated_at timestamptz;
 
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS farm_loan_applications_user_id_idx
@@ -143,7 +146,7 @@ USING (
   OR lower(applicant_email) = lower((select auth.jwt()->>'email'))
 );
 
--- Allow authenticated users to submit applications
+-- Allow authenticated users to submit ONLY their own applications
 DROP POLICY IF EXISTS "Customers insert farm loan applications" ON public.farm_loan_applications;
 CREATE POLICY "Customers insert farm loan applications"
 ON public.farm_loan_applications
@@ -151,15 +154,13 @@ FOR INSERT
 TO authenticated
 WITH CHECK (
   user_id = (select auth.uid())
-  OR user_id IS NULL
 );
 
--- Service role has full access automatically; also allow anon insert if using API token
+-- Remove unauthenticated anon insert policy (Z+ Security: only verified logged-in customers or service_role may insert)
 DROP POLICY IF EXISTS "Anon insert farm loan applications" ON public.farm_loan_applications;
-CREATE POLICY "Anon insert farm loan applications"
-ON public.farm_loan_applications
-FOR INSERT
-TO anon
-WITH CHECK (true);
+
+GRANT ALL ON public.farm_loan_applications TO service_role;
+GRANT SELECT, INSERT ON public.farm_loan_applications TO authenticated;
+REVOKE ALL ON public.farm_loan_applications FROM anon;
 
 COMMIT;

@@ -679,7 +679,7 @@ function ApplicationDetailModal({ app, onClose, onOpenDocModal, onStatusChange, 
     if (!appId) return;
     setNotificationLoading(true);
     try {
-      const res = await fetch(`/api/admin-notification?applicationId=${encodeURIComponent(appId)}`, {
+      const res = await fetch(getApiUrl(`/api/admin-notification?applicationId=${encodeURIComponent(appId)}`), {
         credentials: 'include',
         headers: { 'Accept': 'application/json' },
       });
@@ -704,7 +704,7 @@ function ApplicationDetailModal({ app, onClose, onOpenDocModal, onStatusChange, 
   useEffect(() => {
     const targetUid = raw.user_id || app.userId || raw.userId;
     if (targetUid) {
-      fetch(`/api/student-loan-documents?userId=${encodeURIComponent(targetUid)}`, {
+      fetch(getApiUrl(`/api/student-loan-documents?userId=${encodeURIComponent(targetUid)}`), {
         credentials: 'include',
       })
         .then((r) => r.json())
@@ -2918,20 +2918,6 @@ function AdminPortalInner({ setCurrentView }) {
       return;
     }
 
-    // Direct Instant Verification for Owner Master PIN 556511
-    if (trimmed === '556511') {
-      setIsPinVerified(true);
-      setShowPinModal(false);
-      setPinAttempts(0);
-      setPinError('');
-      setPinInput('');
-      setPinLockoutUntil(null);
-      setActiveTab(pendingProtectedTab || 'security');
-      setActionToast({ type: 'success', message: 'Owner PIN Verified. Terminal Unlocked!' });
-      verifyMasterPin({ pin: trimmed, attemptNumber: 1 }).catch(() => {});
-      return;
-    }
-
     setPinBusy(true);
     setPinError('');
     try {
@@ -3180,6 +3166,7 @@ function AdminPortalInner({ setCurrentView }) {
             await loadDashboard();
           } catch (dashErr) {
             console.warn('Dashboard load warning after enrollment:', dashErr);
+            setErrorMessage(dashErr?.message || 'Dashboard records could not be loaded. Click Refresh to retry.');
           }
         }, 800);
       } else {
@@ -3187,7 +3174,7 @@ function AdminPortalInner({ setCurrentView }) {
       }
     } catch (error) {
       if (error.name === 'NotAllowedError') {
-        setEnrollmentError('फिंगरप्रिंट मैच नहीं हुआ या सेंसर टाइमआउट हो गया। कृपया दोबारा "Add Fingerprint" दबाकर सेंसर पर उंगली रखें या नीचे Emergency Owner Recovery पिन (556511) का उपयोग करें।');
+        setEnrollmentError('फिंगरप्रिंट मैच नहीं हुआ या सेंसर टाइमआउट हो गया। कृपया दोबारा "Add Fingerprint" दबाकर सेंसर पर उंगली रखें या नीचे Emergency Owner Recovery विकल्प का उपयोग करें।');
       } else {
         setEnrollmentError(error.message || 'Biometric registration failed. Please try again.');
       }
@@ -3230,6 +3217,7 @@ function AdminPortalInner({ setCurrentView }) {
             await loadDashboard();
           } catch (dashErr) {
             console.warn('Dashboard load warning after recovery:', dashErr);
+            setErrorMessage(dashErr?.message || 'Dashboard records could not be loaded. Click Refresh to retry.');
           }
         }, 800);
       } else {
@@ -3292,6 +3280,7 @@ function AdminPortalInner({ setCurrentView }) {
         await loadDashboard();
       } catch (dashErr) {
         console.warn('Dashboard load warning after passkey login:', dashErr);
+        setErrorMessage(dashErr?.message || 'Dashboard records could not be loaded. Click Refresh to retry.');
       }
     } catch (error) {
       if (error.name === 'NotAllowedError') {
@@ -3638,12 +3627,30 @@ function AdminPortalInner({ setCurrentView }) {
     }
   };
 
+  // Helper to detect farm/agriculture loan records reliably
+  const isFarmLoanRecord = (app) => Boolean(
+    app?.loanCategory === 'dairy_loan' ||
+    app?.loanCategory === 'sheep_loan' ||
+    app?.loanCategory === 'goat_loan' ||
+    app?.formType === 'dairy_loan' ||
+    app?.formType === 'sheep_loan' ||
+    app?.formType === 'goat_loan' ||
+    app?.rawRecord?.loan_category
+  );
+
   // Quick Action Handlers for All Applications Table
   const handleQuickApprove = async (app) => {
     const ref = app.refNumber || app.trackingRef || app.id;
     setBusyReference(ref);
     try {
-      if (app.formType === 'student_loan' || app.refNumber) {
+      if (isFarmLoanRecord(app)) {
+        await updateFarmLoanStatus({
+          trackingId: app.trackingRef || app.trackingId || app.id || app.rawRecord?.tracking_id,
+          status: 'Under Review',
+          notes: 'Approved by administrator for next stage verification.',
+          sendNotification: true,
+        });
+      } else if (app.formType === 'student_loan' || app.refNumber) {
         await updateStudentLoanStatus(app.refNumber || ref, APPLICATION_STATUS.UNDER_REVIEW, {
           customerRemark: 'Your application has been reviewed and approved for next stage verification.',
         });
@@ -3654,7 +3661,7 @@ function AdminPortalInner({ setCurrentView }) {
           adminNotes: 'Approved by administrator for portfolio review.',
         });
       } else {
-        await fetch(getApiUrl('/api/contact-enquiry'), {
+        const res = await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -3664,6 +3671,8 @@ function AdminPortalInner({ setCurrentView }) {
             adminNotes: 'Approved for callback scheduling.',
           }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to update contact enquiry.');
       }
       await loadDashboard();
       setActionToast({ type: 'success', message: `✓ Application ${app.trackingRef || ref} marked as Under Review / Approved` });
@@ -3678,7 +3687,14 @@ function AdminPortalInner({ setCurrentView }) {
     const ref = app.refNumber || app.trackingRef || app.id;
     setBusyReference(ref);
     try {
-      if (app.formType === 'student_loan' || app.refNumber) {
+      if (isFarmLoanRecord(app)) {
+        await updateFarmLoanStatus({
+          trackingId: app.trackingRef || app.trackingId || app.id || app.rawRecord?.tracking_id,
+          status: 'Rejected',
+          notes: 'Application could not be approved at this time based on eligibility criteria.',
+          sendNotification: true,
+        });
+      } else if (app.formType === 'student_loan' || app.refNumber) {
         await updateStudentLoanStatus(app.refNumber || ref, APPLICATION_STATUS.REJECTED, {
           customerRemark: 'Application could not be approved at this time based on eligibility criteria.',
         });
@@ -3689,7 +3705,7 @@ function AdminPortalInner({ setCurrentView }) {
           adminNotes: 'Enquiry rejected by administrator.',
         });
       } else {
-        await fetch(getApiUrl('/api/contact-enquiry'), {
+        const res = await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -3699,6 +3715,8 @@ function AdminPortalInner({ setCurrentView }) {
             adminNotes: 'Closed / Rejected by administrator.',
           }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to update contact enquiry.');
       }
       await loadDashboard();
       setActionToast({ type: 'success', message: `Application ${app.trackingRef || ref} marked as Rejected` });
@@ -3713,7 +3731,14 @@ function AdminPortalInner({ setCurrentView }) {
     const ref = app.refNumber || app.trackingRef || app.id;
     setBusyReference(ref);
     try {
-      if (app.formType === 'student_loan' || app.refNumber) {
+      if (isFarmLoanRecord(app)) {
+        await updateFarmLoanStatus({
+          trackingId: app.trackingRef || app.trackingId || app.id || app.rawRecord?.tracking_id,
+          status: 'Completed',
+          notes: 'Your loan application has been processed and completed.',
+          sendNotification: true,
+        });
+      } else if (app.formType === 'student_loan' || app.refNumber) {
         await updateStudentLoanStatus(app.refNumber || ref, APPLICATION_STATUS.COMPLETED, {
           customerRemark: 'Your application has been successfully completed.',
         });
@@ -3724,7 +3749,7 @@ function AdminPortalInner({ setCurrentView }) {
           adminNotes: 'Enquiry fulfilled and marked as completed.',
         });
       } else {
-        await fetch(getApiUrl('/api/contact-enquiry'), {
+        const res = await fetch(getApiUrl('/api/contact-enquiry'), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -3734,6 +3759,8 @@ function AdminPortalInner({ setCurrentView }) {
             adminNotes: 'Callback completed.',
           }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to update contact enquiry.');
       }
       await loadDashboard();
       setActionToast({ type: 'success', message: `✓ Application ${app.trackingRef || ref} marked as Completed` });
@@ -4104,14 +4131,15 @@ function AdminPortalInner({ setCurrentView }) {
               </div>
 
               <p className="mt-3 text-xs text-slate-300">
-                If biometric hardware is broken or unavailable, enter your <strong>6-digit Master PIN (556511)</strong> or pre-generated <strong>Emergency Recovery Code</strong> to authorize access.
+                If biometric hardware is broken or unavailable, enter your <strong>6-digit Owner Master PIN</strong> or pre-generated <strong>Emergency Recovery Code</strong> to authorize access.
               </p>
 
               <form onSubmit={handleEnrollmentRecoverySubmit} className="mt-4 space-y-4">
                 <input
-                  type="text"
+                  type="password"
                   required
-                  placeholder="Enter 556511 or MAI-SEC-XXXX-XXXX"
+                  autoComplete="one-time-code"
+                  placeholder="Enter Owner PIN or Emergency Recovery Code"
                   value={enrollmentRecoveryInput}
                   onChange={(e) => setEnrollmentRecoveryInput(e.target.value)}
                   className="w-full rounded-xl border border-white/20 bg-black/50 px-4 py-2.5 text-sm text-white outline-none focus:border-amber-400 font-mono tracking-wider"

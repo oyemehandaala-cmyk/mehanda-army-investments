@@ -88,6 +88,14 @@ export default async function handler(req, res) {
     return res.status(200).end();
   }
 
+  // Strictly block untrusted cross-origin requests from executing handlers
+  if (reqOrigin && !allowed) {
+    return res.status(403).json({
+      success: false,
+      error: 'Cross-origin request denied by security policy.',
+    });
+  }
+
   // Ensure req.query is populated from URL parameters
   if (req.url) {
     try {

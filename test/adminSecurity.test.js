@@ -164,7 +164,7 @@ test('admin-security API rejects unauthorized GET and POST requests', async () =
   assert.equal(body.success, false);
 });
 
-test('recordPinAttempt verifies correct 556511 PIN and triggers alert on attempt 3', async () => {
+test('recordPinAttempt verifies correct PIN, enforces lockout after 3 failures, and allows clean IP', async () => {
   const testIp = '203.0.113.88';
   // Attempt 1: wrong pin
   const res1 = await recordPinAttempt({ clientIp: testIp, userAgent: 'test', isCorrect: false, attemptNumber: 1 });
@@ -178,8 +178,13 @@ test('recordPinAttempt verifies correct 556511 PIN and triggers alert on attempt
   assert.equal(res3.verified, false);
   assert.equal(res3.locked, true);
 
-  // Correct pin 556511
-  const resOk = await recordPinAttempt({ clientIp: testIp, userAgent: 'test', isCorrect: true, attemptNumber: 1 });
+  // Locked IP stays blocked even with correct PIN during lockout window
+  const resLocked = await recordPinAttempt({ clientIp: testIp, userAgent: 'test', isCorrect: true, attemptNumber: 1 });
+  assert.equal(resLocked.verified, false);
+  assert.equal(resLocked.locked, true);
+
+  // Clean non-locked IP with correct PIN verifies cleanly
+  const resOk = await recordPinAttempt({ clientIp: '203.0.113.89', userAgent: 'test', isCorrect: true, attemptNumber: 1 });
   assert.equal(resOk.success, true);
   assert.equal(resOk.verified, true);
 });

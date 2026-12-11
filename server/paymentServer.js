@@ -817,9 +817,10 @@ export async function handleUpdateInvestmentEnquiry(reqBody, requestHeaders = {}
   } = dependencies;
   await requireAdmin(requestHeaders, dependencies);
 
-  const { id, status, adminNotes } = reqBody || {};
-  if (!id || typeof id !== 'string') {
-    const error = new Error('Enquiry ID is required.');
+  const { id: rawId, status, adminNotes } = reqBody || {};
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id || !/^[a-zA-Z0-9_-]{3,120}$/.test(id)) {
+    const error = new Error('A valid enquiry ID is required.');
     error.status = 400;
     throw error;
   }

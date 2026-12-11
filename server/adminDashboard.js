@@ -497,7 +497,13 @@ export async function getAdminDashboardData(
       payments: 'Only records saved in Supabase are shown.',
       investmentRecords: 'Only records saved in Supabase are shown.',
       contactRecords: contactResult.error
-        ? 'Contact enquiries table not yet created. Run supabase_centralized_submissions.sql in SQL Editor.'
+        ? 'Contact enquiries table query failed. Apply supabase_centralized_submissions.sql in SQL Editor.'
+        : 'Only records saved in Supabase are shown.',
+      studentLoanRecords: studentLoanResult.error
+        ? 'Student loan applications table query failed. Confirm Supabase schema is applied.'
+        : 'Only records saved in Supabase are shown.',
+      farmLoanRecords: farmLoanResult.error
+        ? 'Farm & Dairy loan applications table query failed. Apply supabase_loan_repair_migration.sql in SQL Editor.'
         : 'Only records saved in Supabase are shown.',
     },
   };

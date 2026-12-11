@@ -216,7 +216,7 @@ export async function uploadInvestmentDocument(file, onProgress) {
 
   return new Promise((resolve, reject) => {
     const upload = new XMLHttpRequest();
-    upload.open('POST', '/api/student-loan-documents');
+    upload.open('POST', getApiUrl('/api/student-loan-documents'));
     upload.setRequestHeader('Content-Type', 'application/json');
     upload.setRequestHeader('Authorization', `Bearer ${accessToken}`);
     upload.upload.onprogress = (event) => {

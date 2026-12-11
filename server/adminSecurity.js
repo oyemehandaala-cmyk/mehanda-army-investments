@@ -13,6 +13,34 @@ export const DEFAULT_EMERGENCY_RECOVERY_CODES = [
   'MAI-SEC-4208-3371',
 ];
 
+const DEFAULT_MASTER_PIN_SHA256_HEX = 'aa441678f56233ebba22a7aa987ba6ff9a331fd8991ec9efefbe6c4344e59cc3';
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function verifyMasterPinValue(pin, env = process.env) {
+  const cleanPin = String(pin ?? '').trim();
+  if (!/^\d{6}$/.test(cleanPin)) return false;
+
+  const providedHash = crypto
+    .createHash('sha256')
+    .update(`mai-pin-v1:${cleanPin}`)
+    .digest();
+
+  const expectedHex = env.ADMIN_MASTER_PIN
+    ? crypto.createHash('sha256').update(`mai-pin-v1:${String(env.ADMIN_MASTER_PIN).trim()}`).digest('hex')
+    : DEFAULT_MASTER_PIN_SHA256_HEX;
+  const expectedHash = Buffer.from(expectedHex, 'hex');
+
+  return providedHash.length === expectedHash.length && crypto.timingSafeEqual(providedHash, expectedHash);
+}
+
 // Helper to hash recovery codes
 export function hashRecoveryCode(code) {
   const normalized = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
@@ -123,12 +151,16 @@ export async function checkSecurityLock({ username = '', clientIp = '', dependen
   const db = dependencies.serviceClient || getServiceClient(dependencies.env);
   if (db) {
     try {
-      const { data, error } = await db
-        .from('admin_security_locks')
-        .select('*')
-        .or(`target_identifier.eq.${normalizedUser},target_identifier.eq.${normalizedIp}`)
-        .eq('is_locked', true)
-        .maybeSingle();
+      const targets = [normalizedUser, normalizedIp].filter(Boolean);
+      const { data, error } = targets.length > 0
+        ? await db
+            .from('admin_security_locks')
+            .select('*')
+            .in('target_identifier', targets)
+            .eq('is_locked', true)
+            .limit(1)
+            .maybeSingle()
+        : { data: null, error: null };
 
       if (!error && data && data.is_locked) {
         // Cache in memory
@@ -759,34 +791,63 @@ export async function listSecurityAuditLogs({ limit = 50, dependencies = {} } = 
   return securityAuditLogsStore.slice(0, limit);
 }
 
+const pinFailuresMap = new Map(); // ip -> { count, lockedUntil }
+
 // 10. Master 6-Digit PIN Verification & Failure Alert (Owner Terminal Protection)
-export async function recordPinAttempt({ clientIp, userAgent, isCorrect, attemptNumber = 1, dependencies = {} } = {}) {
+export async function recordPinAttempt({ clientIp = 'unknown', userAgent = '', isCorrect, attemptNumber = 1, dependencies = {} } = {}) {
   const istTime = getIstTimestamp();
   const ua = parseUserAgent(userAgent);
+  const deviceLabel = `${ua.deviceType} (${ua.osInfo})`;
   const ownerEmail = (process.env.ADMIN_SECURITY_ALERT_EMAIL || 'mehandaarmy.info@gmail.com').trim();
+  const ipKey = String(clientIp || 'unknown').trim();
+  const existingPinState = pinFailuresMap.get(ipKey) || { count: 0, lockedUntil: 0 };
+
+  if (existingPinState.lockedUntil && Date.now() < existingPinState.lockedUntil) {
+    return {
+      success: true,
+      verified: false,
+      locked: true,
+      attemptNumber: 3,
+      error: 'Security terminal is temporarily locked due to 3 failed PIN attempts. Please wait 15 minutes.',
+    };
+  }
 
   if (isCorrect) {
+    pinFailuresMap.delete(ipKey);
     securityAuditLogsStore.unshift({
       action: 'MASTER_PIN_VERIFIED',
       admin_email: ownerEmail,
-      ip: clientIp,
-      device: `${ua.device} (${ua.os})`,
+      ip: ipKey,
+      device: deviceLabel,
       timestamp: istTime,
     });
     return { success: true, verified: true };
   }
 
+  const effectiveAttempt = Math.max(Number(attemptNumber) || 1, existingPinState.count + 1);
+  const lockedNow = effectiveAttempt >= 3;
+  pinFailuresMap.set(ipKey, {
+    count: effectiveAttempt,
+    lockedUntil: lockedNow ? Date.now() + 15 * 60 * 1000 : 0,
+  });
+
   // If wrong PIN
   const auditEntry = {
-    action: `MASTER_PIN_FAILED_ATTEMPT_${attemptNumber}`,
+    action: `MASTER_PIN_FAILED_ATTEMPT_${effectiveAttempt}`,
     admin_email: ownerEmail,
-    ip: clientIp,
-    device: `${ua.device} (${ua.os})`,
+    ip: ipKey,
+    device: deviceLabel,
     timestamp: istTime,
   };
   securityAuditLogsStore.unshift(auditEntry);
 
-  if (attemptNumber >= 3) {
+  if (lockedNow) {
+    const safeIp = escapeHtml(ipKey);
+    const safeDevice = escapeHtml(ua.deviceType);
+    const safeOs = escapeHtml(ua.osInfo);
+    const safeBrowser = escapeHtml(ua.browserInfo);
+    const safeIstTime = escapeHtml(istTime);
+
     const subject = `🚨 [PIN ALERT] Unauthorized Security & Settings Access Attempt (3 Failed PINs) — Mehanda Army Investments`;
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #0A0D14; border: 1px solid #dc2626; border-radius: 16px; overflow: hidden; color: #ffffff;">
@@ -799,18 +860,18 @@ export async function recordPinAttempt({ clientIp, userAgent, isCorrect, attempt
           <div style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 16px; margin: 16px 0;">
             <p style="margin: 4px 0;"><strong>Attempted Target:</strong> Security Terminal / System Settings</p>
             <p style="margin: 4px 0;"><strong>Consecutive Failures:</strong> 3 of 3</p>
-            <p style="margin: 4px 0;"><strong>Date & Time (IST):</strong> ${istTime}</p>
-            <p style="margin: 4px 0;"><strong>IP Address:</strong> ${clientIp}</p>
-            <p style="margin: 4px 0;"><strong>Device Type:</strong> ${ua.device}</p>
-            <p style="margin: 4px 0;"><strong>Operating System:</strong> ${ua.os}</p>
-            <p style="margin: 4px 0;"><strong>Browser:</strong> ${ua.browser}</p>
+            <p style="margin: 4px 0;"><strong>Date & Time (IST):</strong> ${safeIstTime}</p>
+            <p style="margin: 4px 0;"><strong>IP Address:</strong> ${safeIp}</p>
+            <p style="margin: 4px 0;"><strong>Device Type:</strong> ${safeDevice}</p>
+            <p style="margin: 4px 0;"><strong>Operating System:</strong> ${safeOs}</p>
+            <p style="margin: 4px 0;"><strong>Browser:</strong> ${safeBrowser}</p>
             <p style="margin: 4px 0; color: #f87171;"><strong>Terminal Status:</strong> LOCKED (Access Blocked)</p>
           </div>
           <p style="color: #94a3b8; font-size: 12px;">This is an automated real-time security alert dispatched from your Mehanda Army Investments server.</p>
         </div>
       </div>
     `;
-    const text = `SECURITY ALERT: 3 Failed PIN attempts on Security Shield & Settings at ${istTime} from IP ${clientIp} (${ua.device}, ${ua.os}). Terminal locked.`;
+    const text = `SECURITY ALERT: 3 Failed PIN attempts on Security Shield & Settings at ${istTime} from IP ${ipKey} (${ua.deviceType}, ${ua.osInfo}). Terminal locked.`;
 
     try {
       await deliverEmailMessage({
@@ -843,7 +904,7 @@ export async function recordPinAttempt({ clientIp, userAgent, isCorrect, attempt
     success: true,
     verified: false,
     locked: false,
-    attemptNumber,
-    error: `Incorrect PIN. Attempt ${attemptNumber} of 3.`,
+    attemptNumber: effectiveAttempt,
+    error: `Incorrect PIN. Attempt ${effectiveAttempt} of 3.`,
   };
 }

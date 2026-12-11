@@ -6,7 +6,7 @@ import {
   getEligibleCustomerEmailsWithStats,
   getAnnouncementImage,
 } from '../announcementService.js';
-import { adminErrorResponse, assertSameOrigin, AdminAuthError } from '../adminAuth.js';
+import { adminErrorResponse, assertSameOrigin, AdminAuthError, requireAdminUser } from '../adminAuth.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -36,6 +36,7 @@ export default async function handler(req, res) {
       }
 
       if (action === 'customers') {
+        await requireAdminUser(req.headers);
         const { emails, unsubscribedCount } = await getEligibleCustomerEmailsWithStats();
         return res.status(200).json({
           success: true,
