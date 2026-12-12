@@ -171,3 +171,17 @@ export async function toggleAdminGamingAchievement(payload) {
     body: JSON.stringify({ action: 'toggle-achievement', ...payload }),
   });
 }
+
+export async function toggleAdminGamingChallenge(payload) {
+  return adminGamingRequest({
+    method: 'POST',
+    body: JSON.stringify({ action: 'toggle-challenge', ...payload }),
+  });
+}
+
+export async function reviewAdminSuspiciousSubmission(payload) {
+  return adminGamingRequest({
+    method: 'POST',
+    body: JSON.stringify({ action: 'review-suspicious', ...payload }),
+  });
+}

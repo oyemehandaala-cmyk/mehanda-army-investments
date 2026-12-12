@@ -367,8 +367,8 @@ function createSeedLocalStore(dayKey) {
   };
 }
 
-function readLocalStore(storePath = LOCAL_DEV_STORE_PATH) {
-  const { dayKey } = getPeriodKeys();
+function readLocalStore(storePath = LOCAL_DEV_STORE_PATH, dayKeyOverride = null) {
+  const dayKey = dayKeyOverride || getPeriodKeys().dayKey;
   try {
     if (fs.existsSync(storePath)) {
       const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8'));
@@ -482,12 +482,53 @@ function evaluateUnlockedAchievements(profile, allAchievements, ownedSet) {
 // =============================================================================
 // UNIFIED OPERATIONS (Work identically on Local Store & Supabase Postgres)
 // =============================================================================
+function getWeekWindowStartDayKey(dayKey) {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d - 6));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getIstDayKeyFromIso(iso) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return String(iso || '').slice(0, 10);
+  return getPeriodKeys(ms).dayKey;
+}
+
+function getIstDayStartUtcIso(dayKey) {
+  const ms = Date.parse(`${dayKey}T00:00:00.000Z`) - 5.5 * 3600 * 1000;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : `${dayKey}T00:00:00.000Z`;
+}
+
+function attachChallengeProgress(challenges, submissions = [], claimedIds = [], dayKey) {
+  const claimedSet = new Set(claimedIds);
+  const weekStart = getWeekWindowStartDayKey(dayKey);
+  return (challenges || []).map((c) => {
+    const eligible = (submissions || []).filter((s) => {
+      if (s.is_suspicious || s.game_id !== c.game_id) return false;
+      const subDay = getIstDayKeyFromIso(s.created_at);
+      if (c.challenge_type === 'weekly') return subDay >= weekStart;
+      return subDay === dayKey;
+    });
+    const currentScore = eligible.reduce((m, s) => Math.max(m, Number(s.verified_score) || 0), 0);
+    const currentWins = eligible.filter((s) => s.won).length;
+    const targetScore = Number(c.target_score) || 0;
+    const targetWins = Number(c.target_wins) || 0;
+    const isClaimed = claimedSet.has(c.id);
+    const isEligible = !isClaimed && currentScore >= targetScore && currentWins >= targetWins;
+    return {
+      ...c,
+      progress: { currentScore, targetScore, currentWins, targetWins, isEligible, isClaimed },
+    };
+  });
+}
+
 export async function getGamingHubData(requestHeaders = {}, query = {}, dependencies = {}) {
   const env = dependencies.env || process.env;
+  const now = dependencies.now || Date.now;
   const serviceClient = dependencies.serviceClient || createServiceClient(env, dependencies.createClient);
   const storePath = dependencies.localStorePath || LOCAL_DEV_STORE_PATH;
   const useLocal = await shouldUseLocalDevStore(serviceClient, env, dependencies.forceLocal);
-  const { dayKey } = getPeriodKeys();
+  const { dayKey } = getPeriodKeys(now());
 
   let optionalUser = null;
   if (requestHeaders.authorization || requestHeaders.Authorization) {
@@ -497,10 +538,13 @@ export async function getGamingHubData(requestHeaders = {}, query = {}, dependen
   }
 
   if (useLocal) {
-    const store = readLocalStore(storePath);
+    const store = readLocalStore(storePath, dayKey);
     const games = [...store.games].sort((a, b) => a.sort_order - b.sort_order);
     const settings = store.settings;
-    const challenges = store.challenges.filter((c) => c.is_active && c.challenge_date === dayKey);
+    const weekStartDayKey = getWeekWindowStartDayKey(dayKey);
+    const rawChallenges = store.challenges.filter((c) =>
+      c.is_active && (c.challenge_date === dayKey || (c.challenge_type === 'weekly' && c.challenge_date >= weekStartDayKey))
+    );
     const achievements = store.achievements.filter((a) => a.is_active);
     const leaderboard = computeLocalLeaderboard(store, query.scope || 'global', query.gameId || '', Number(query.page) || 1, Number(query.limit) || 10);
 
@@ -515,10 +559,12 @@ export async function getGamingHubData(requestHeaders = {}, query = {}, dependen
       profile = await ensureLocalProfile(store, optionalUser, storePath);
       userAchievements = store.userAchievements.filter((ua) => ua.user_id === optionalUser.id);
       transactions = store.transactions.filter((tx) => tx.user_id === optionalUser.id).slice(0, 30);
-      recentSubmissions = store.submissions.filter((sub) => sub.user_id === optionalUser.id).slice(0, 20);
+      recentSubmissions = store.submissions.filter((sub) => sub.user_id === optionalUser.id).slice(0, 40);
       claimedChallengeIds = store.challengeClaims.filter((c) => c.user_id === optionalUser.id).map((c) => c.challenge_id);
       notifications = store.notifications.filter((n) => n.user_id === optionalUser.id).slice(0, 20);
     }
+
+    const challenges = attachChallengeProgress(rawChallenges, recentSubmissions, claimedChallengeIds, dayKey);
 
     return {
       success: true,
@@ -532,25 +578,31 @@ export async function getGamingHubData(requestHeaders = {}, query = {}, dependen
       profile,
       userAchievements,
       transactions,
-      recentSubmissions,
+      recentSubmissions: recentSubmissions.slice(0, 20),
       claimedChallengeIds,
       notifications,
     };
   }
 
   // Supabase Path
+  const weekStartDayKey = getWeekWindowStartDayKey(dayKey);
   const [settingsRes, gamesRes, achRes, chalRes] = await Promise.all([
     serviceClient.from('gaming_reward_settings').select('*').eq('id', 'default').maybeSingle(),
     serviceClient.from('gaming_games').select('*').order('sort_order', { ascending: true }),
     serviceClient.from('gaming_achievements').select('*').eq('is_active', true),
-    serviceClient.from('gaming_daily_challenges').select('*').eq('challenge_date', dayKey).eq('is_active', true),
+    serviceClient.from('gaming_daily_challenges').select('*').gte('challenge_date', weekStartDayKey).eq('is_active', true),
   ]);
 
-  let challenges = chalRes.data || [];
-  if (challenges.length === 0) {
+  let rawChallenges = (chalRes.data || []).filter(
+    (c) => c.challenge_date === dayKey || c.challenge_type === 'weekly'
+  );
+  if (!rawChallenges.some((c) => c.challenge_date === dayKey)) {
     const defaults = defaultChallengesForDay(dayKey).map(({ id: _omit, ...rest }) => rest);
     const { data: insertedChal } = await serviceClient.from('gaming_daily_challenges').upsert(defaults, { onConflict: 'challenge_date,challenge_type,game_id' }).select('*');
-    challenges = insertedChal || [];
+    if (Array.isArray(insertedChal) && insertedChal.length > 0) {
+      const seen = new Set(rawChallenges.map((c) => c.id));
+      rawChallenges = [...rawChallenges, ...insertedChal.filter((c) => !seen.has(c.id))];
+    }
   }
 
   const leaderboard = await querySupabaseLeaderboard(serviceClient, query.scope || 'global', query.gameId || '', Number(query.page) || 1, Number(query.limit) || 10);
@@ -567,7 +619,7 @@ export async function getGamingHubData(requestHeaders = {}, query = {}, dependen
     const [uaRes, txRes, subRes, clmRes, notifRes] = await Promise.all([
       serviceClient.from('gaming_user_achievements').select('*').eq('user_id', optionalUser.id).order('unlocked_at', { ascending: false }),
       serviceClient.from('gaming_point_transactions').select('*').eq('user_id', optionalUser.id).order('created_at', { ascending: false }).limit(30),
-      serviceClient.from('gaming_score_submissions').select('*').eq('user_id', optionalUser.id).order('created_at', { ascending: false }).limit(20),
+      serviceClient.from('gaming_score_submissions').select('*').eq('user_id', optionalUser.id).order('created_at', { ascending: false }).limit(40),
       serviceClient.from('gaming_challenge_claims').select('challenge_id').eq('user_id', optionalUser.id),
       serviceClient.from('gaming_notifications').select('*').eq('user_id', optionalUser.id).order('created_at', { ascending: false }).limit(20),
     ]);
@@ -577,6 +629,8 @@ export async function getGamingHubData(requestHeaders = {}, query = {}, dependen
     claimedChallengeIds = (clmRes.data || []).map((c) => c.challenge_id);
     notifications = notifRes.data || [];
   }
+
+  const challenges = attachChallengeProgress(rawChallenges, recentSubmissions, claimedChallengeIds, dayKey);
 
   return {
     success: true,
@@ -590,7 +644,7 @@ export async function getGamingHubData(requestHeaders = {}, query = {}, dependen
     profile,
     userAchievements,
     transactions,
-    recentSubmissions,
+    recentSubmissions: recentSubmissions.slice(0, 20),
     claimedChallengeIds,
     notifications,
   };
@@ -798,7 +852,7 @@ export async function startGameSession(requestHeaders = {}, body = {}, dependenc
   const ipHash = createHash('sha256').update(String(requestHeaders['x-forwarded-for'] || 'local')).digest('hex').slice(0, 24);
 
   if (useLocal) {
-    const store = readLocalStore(storePath);
+    const store = readLocalStore(storePath, getPeriodKeys(nowMs).dayKey);
     if (!store.settings.gaming_zone_enabled) {
       throw new GamingError(403, 'Gaming Zone is temporarily paused by administrator.', 'ZONE_DISABLED');
     }
@@ -909,7 +963,7 @@ export async function submitGameScore(requestHeaders = {}, body = {}, dependenci
   const prevDayKey = getPreviousDayKey(dayKey);
 
   if (useLocal) {
-    const store = readLocalStore(storePath);
+    const store = readLocalStore(storePath, dayKey);
     if (!store.settings.gaming_zone_enabled) {
       throw new GamingError(403, 'Gaming Zone is temporarily disabled.', 'ZONE_DISABLED');
     }
@@ -1446,7 +1500,7 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
   const prevDayKey = getPreviousDayKey(dayKey);
 
   if (useLocal) {
-    const store = readLocalStore(storePath);
+    const store = readLocalStore(storePath, dayKey);
     if (!store.settings.gaming_zone_enabled) throw new GamingError(403, 'Gaming Zone is disabled.', 'ZONE_DISABLED');
     const profile = await ensureLocalProfile(store, user, storePath);
     if (profile.is_suspended) throw new GamingError(403, 'Gaming access is suspended.', 'SUSPENDED');
@@ -1457,18 +1511,46 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
     let nextStreak = profile.current_streak || 0;
     if (profile.last_active_date === prevDayKey) nextStreak += 1;
     else if (profile.last_active_date !== dayKey) nextStreak = 1;
+    const nextLongest = Math.max(profile.longest_streak || 0, nextStreak);
+    const ownedSet = new Set(store.userAchievements.filter((ua) => ua.user_id === user.id).map((ua) => ua.achievement_id));
+    const draft = { ...profile, current_streak: nextStreak, longest_streak: nextLongest };
+    const unlockedNow = evaluateUnlockedAchievements(draft, store.achievements, ownedSet);
+    let badgeBonus = 0;
+    const unlockedCosmetics = {
+      frames: [...(profile.unlocked_cosmetics?.frames || ['navy-classic'])],
+      titles: [...(profile.unlocked_cosmetics?.titles || ['Bronze Contender'])],
+      themes: [...(profile.unlocked_cosmetics?.themes || ['midnight-navy', 'cyber-slate', 'emerald-vault', 'solar-gold'])],
+    };
+    for (const ach of unlockedNow) {
+      store.userAchievements.unshift({ id: randomUUID(), user_id: user.id, achievement_id: ach.id, unlocked_at: new Date(now()).toISOString() });
+      badgeBonus += Number(ach.reward_points) || 0;
+      if (ach.reward_frame && !unlockedCosmetics.frames.includes(ach.reward_frame)) unlockedCosmetics.frames.push(ach.reward_frame);
+      if (ach.reward_title && !unlockedCosmetics.titles.includes(ach.reward_title)) unlockedCosmetics.titles.push(ach.reward_title);
+    }
+    const nextScore = calculateMehandaGamingScore({
+      gamesPlayed: profile.games_played,
+      gamesWon: profile.games_won,
+      currentStreak: nextStreak,
+      longestStreak: nextLongest,
+      bestScores: profile.best_scores,
+      badgesCount: ownedSet.size,
+    });
+    const totalAdded = pts + badgeBonus;
 
     const updated = {
       ...profile,
       last_login_reward_date: dayKey,
       last_active_date: dayKey,
       current_streak: nextStreak,
-      longest_streak: Math.max(profile.longest_streak || 0, nextStreak),
-      total_points: (profile.total_points || 0) + pts,
-      available_points: (profile.available_points || 0) + pts,
-      daily_points: (profile.daily_points || 0) + pts,
-      weekly_points: (profile.weekly_points || 0) + pts,
-      monthly_points: (profile.monthly_points || 0) + pts,
+      longest_streak: nextLongest,
+      gaming_score: nextScore,
+      level_name: getLevelForGamingScore(nextScore),
+      unlocked_cosmetics: unlockedCosmetics,
+      total_points: (profile.total_points || 0) + totalAdded,
+      available_points: (profile.available_points || 0) + totalAdded,
+      daily_points: (profile.daily_points || 0) + totalAdded,
+      weekly_points: (profile.weekly_points || 0) + totalAdded,
+      monthly_points: (profile.monthly_points || 0) + totalAdded,
     };
     store.profiles[user.id] = updated;
     store.transactions.unshift({
@@ -1478,7 +1560,7 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
       game_id: null,
       tx_type: 'daily_login',
       points_delta: pts,
-      balance_after: updated.available_points,
+      balance_after: updated.available_points - badgeBonus,
       description: `Daily Login Reward (${dayKey})`,
       idempotency_key: `daily-login-${user.id}-${dayKey}`,
       created_at: new Date(now()).toISOString(),
@@ -1492,12 +1574,25 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
       is_read: false,
       created_at: new Date(now()).toISOString(),
     });
+    for (const ach of unlockedNow) {
+      store.notifications.unshift({
+        id: randomUUID(),
+        user_id: user.id,
+        category: 'badge',
+        title: `Streak Badge Unlocked: ${ach.title}`,
+        message: `${ach.description} (+${ach.reward_points} bonus points)`,
+        is_read: false,
+        created_at: new Date(now()).toISOString(),
+      });
+    }
     writeLocalStore(store, storePath);
-    return { success: true, pointsAwarded: pts, profile: { ...updated, global_rank: computeUserRankLocal(store, user.id) } };
+    return { success: true, pointsAwarded: totalAdded, unlockedAchievements: unlockedNow, profile: { ...updated, global_rank: computeUserRankLocal(store, user.id) } };
   }
 
-  const [settingsRes] = await Promise.all([
+  const [settingsRes, achRes, ownedRes] = await Promise.all([
     serviceClient.from('gaming_reward_settings').select('*').eq('id', 'default').maybeSingle(),
+    serviceClient.from('gaming_achievements').select('*').eq('is_active', true),
+    serviceClient.from('gaming_user_achievements').select('achievement_id').eq('user_id', user.id),
   ]);
   const settings = settingsRes.data || DEFAULT_SETTINGS;
   if (!settings.gaming_zone_enabled) throw new GamingError(403, 'Gaming Zone is disabled.', 'ZONE_DISABLED');
@@ -1511,13 +1606,37 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
   let nextStreak = profile.current_streak || 0;
   if (profile.last_active_date === prevDayKey) nextStreak += 1;
   else if (profile.last_active_date !== dayKey) nextStreak = 1;
-  const nextAvail = (profile.available_points || 0) + pts;
+  const nextLongest = Math.max(profile.longest_streak || 0, nextStreak);
+  const ownedSet = new Set((ownedRes.data || []).map((r) => r.achievement_id));
+  const allAchievements = (achRes.data && achRes.data.length > 0) ? achRes.data : DEFAULT_ACHIEVEMENTS;
+  const unlockedNow = evaluateUnlockedAchievements({ ...profile, current_streak: nextStreak, longest_streak: nextLongest }, allAchievements, ownedSet);
+  let badgeBonus = 0;
+  const unlockedCosmetics = {
+    frames: [...(profile.unlocked_cosmetics?.frames || ['navy-classic'])],
+    titles: [...(profile.unlocked_cosmetics?.titles || ['Bronze Contender'])],
+    themes: [...(profile.unlocked_cosmetics?.themes || ['midnight-navy', 'cyber-slate', 'emerald-vault', 'solar-gold'])],
+  };
+  for (const ach of unlockedNow) {
+    badgeBonus += Number(ach.reward_points) || 0;
+    if (ach.reward_frame && !unlockedCosmetics.frames.includes(ach.reward_frame)) unlockedCosmetics.frames.push(ach.reward_frame);
+    if (ach.reward_title && !unlockedCosmetics.titles.includes(ach.reward_title)) unlockedCosmetics.titles.push(ach.reward_title);
+  }
+  const nextScore = calculateMehandaGamingScore({
+    gamesPlayed: profile.games_played,
+    gamesWon: profile.games_won,
+    currentStreak: nextStreak,
+    longestStreak: nextLongest,
+    bestScores: profile.best_scores,
+    badgesCount: ownedSet.size,
+  });
+  const totalAdded = pts + badgeBonus;
+  const nextAvail = (profile.available_points || 0) + totalAdded;
 
   const { error: txErr } = await serviceClient.from('gaming_point_transactions').insert({
     user_id: user.id,
     tx_type: 'daily_login',
     points_delta: pts,
-    balance_after: nextAvail,
+    balance_after: nextAvail - badgeBonus,
     description: `Daily Login Reward (${dayKey})`,
     idempotency_key: `daily-login-${user.id}-${dayKey}`,
   });
@@ -1526,18 +1645,41 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
     throw new GamingError(503, 'Unable to record daily login reward.', 'CLAIM_FAILED');
   }
 
+  for (const ach of unlockedNow) {
+    await serviceClient.from('gaming_user_achievements').upsert({ user_id: user.id, achievement_id: ach.id }, { onConflict: 'user_id,achievement_id' });
+    if ((ach.reward_points || 0) > 0) {
+      await serviceClient.from('gaming_point_transactions').insert({
+        user_id: user.id,
+        tx_type: 'badge_bonus',
+        points_delta: ach.reward_points,
+        balance_after: nextAvail,
+        description: `Badge Unlocked: ${ach.title}`,
+        idempotency_key: `ach-${user.id}-${ach.id}`,
+      });
+    }
+    await serviceClient.from('gaming_notifications').insert({
+      user_id: user.id,
+      category: 'badge',
+      title: `Streak Badge Unlocked: ${ach.title}`,
+      message: `${ach.description} (+${ach.reward_points} bonus points)`,
+    });
+  }
+
   const { data: updated } = await serviceClient
     .from('gaming_profiles')
     .update({
       last_login_reward_date: dayKey,
       last_active_date: dayKey,
       current_streak: nextStreak,
-      longest_streak: Math.max(profile.longest_streak || 0, nextStreak),
-      total_points: (profile.total_points || 0) + pts,
+      longest_streak: nextLongest,
+      gaming_score: nextScore,
+      level_name: getLevelForGamingScore(nextScore),
+      unlocked_cosmetics: unlockedCosmetics,
+      total_points: (profile.total_points || 0) + totalAdded,
       available_points: nextAvail,
-      daily_points: (profile.daily_points || 0) + pts,
-      weekly_points: (profile.weekly_points || 0) + pts,
-      monthly_points: (profile.monthly_points || 0) + pts,
+      daily_points: (profile.daily_points || 0) + totalAdded,
+      weekly_points: (profile.weekly_points || 0) + totalAdded,
+      monthly_points: (profile.monthly_points || 0) + totalAdded,
       points_period_day: dayKey,
       points_period_week: weekKey,
       points_period_month: monthKey,
@@ -1549,7 +1691,7 @@ export async function claimDailyLoginReward(requestHeaders = {}, dependencies = 
   if (updated) {
     await syncSupabaseLeaderboardsForProfile(serviceClient, updated, null, dayKey, weekKey, monthKey);
   }
-  return { success: true, pointsAwarded: pts, profile: updated || profile };
+  return { success: true, pointsAwarded: totalAdded, unlockedAchievements: unlockedNow, profile: updated || profile };
 }
 
 export async function claimChallengeReward(requestHeaders = {}, body = {}, dependencies = {}) {
@@ -1565,7 +1707,7 @@ export async function claimChallengeReward(requestHeaders = {}, body = {}, depen
   const { dayKey, weekKey, monthKey } = getPeriodKeys(now());
 
   if (useLocal) {
-    const store = readLocalStore(storePath);
+    const store = readLocalStore(storePath, dayKey);
     const profile = await ensureLocalProfile(store, user, storePath);
     if (profile.is_suspended) throw new GamingError(403, 'Gaming access is suspended.', 'SUSPENDED');
     const challenge = store.challenges.find((c) => c.id === challengeId && c.is_active);
@@ -1579,7 +1721,7 @@ export async function claimChallengeReward(requestHeaders = {}, body = {}, depen
         s.user_id === user.id &&
         s.game_id === challenge.game_id &&
         !s.is_suspicious &&
-        (challenge.challenge_type === 'weekly' || s.created_at.slice(0, 10) === dayKey)
+        (challenge.challenge_type === 'weekly' || getIstDayKeyFromIso(s.created_at) === dayKey)
     );
     const bestSubScore = eligibleSubs.reduce((m, s) => Math.max(m, s.verified_score || 0), 0);
     const winsCount = eligibleSubs.filter((s) => s.won).length;
@@ -1633,7 +1775,7 @@ export async function claimChallengeReward(requestHeaders = {}, body = {}, depen
     .eq('game_id', challenge.game_id)
     .eq('is_suspicious', false);
   if (challenge.challenge_type === 'daily') {
-    subQuery = subQuery.gte('created_at', `${dayKey}T00:00:00.000Z`);
+    subQuery = subQuery.gte('created_at', getIstDayStartUtcIso(dayKey));
   }
   const { data: subs } = await subQuery;
   const bestSubScore = (subs || []).reduce((m, s) => Math.max(m, s.verified_score || 0), 0);
@@ -1696,6 +1838,7 @@ export async function updatePermittedProfileFields(requestHeaders = {}, body = {
     patch.display_name = clean;
   }
 
+  const ALLOWED_THEMES = new Set(['midnight-navy', 'cyber-slate', 'emerald-vault', 'solar-gold']);
   if (useLocal) {
     const store = readLocalStore(storePath);
     const profile = await ensureLocalProfile(store, user, storePath);
@@ -1706,7 +1849,7 @@ export async function updatePermittedProfileFields(requestHeaders = {}, body = {
     if (typeof body.selectedTitle === 'string' && unlocked.titles?.includes(body.selectedTitle)) {
       patch.selected_title = body.selectedTitle;
     }
-    if (typeof body.selectedTheme === 'string' && (unlocked.themes?.includes(body.selectedTheme) || body.selectedTheme === 'midnight-navy' || body.selectedTheme === 'cyber-slate')) {
+    if (typeof body.selectedTheme === 'string' && (unlocked.themes?.includes(body.selectedTheme) || ALLOWED_THEMES.has(body.selectedTheme))) {
       patch.selected_theme = body.selectedTheme;
     }
     const updated = { ...profile, ...patch, updated_at: new Date().toISOString() };
@@ -1723,7 +1866,7 @@ export async function updatePermittedProfileFields(requestHeaders = {}, body = {
   if (typeof body.selectedTitle === 'string' && unlocked.titles?.includes(body.selectedTitle)) {
     patch.selected_title = body.selectedTitle;
   }
-  if (typeof body.selectedTheme === 'string' && (unlocked.themes?.includes(body.selectedTheme) || body.selectedTheme === 'midnight-navy' || body.selectedTheme === 'cyber-slate')) {
+  if (typeof body.selectedTheme === 'string' && (unlocked.themes?.includes(body.selectedTheme) || ALLOWED_THEMES.has(body.selectedTheme))) {
     patch.selected_theme = body.selectedTheme;
   }
 
@@ -1732,6 +1875,10 @@ export async function updatePermittedProfileFields(requestHeaders = {}, body = {
   }
 
   const { data: updated } = await serviceClient.from('gaming_profiles').update(patch).eq('user_id', user.id).select('*').single();
+  if (updated) {
+    const { dayKey, weekKey, monthKey } = getPeriodKeys();
+    await syncSupabaseLeaderboardsForProfile(serviceClient, updated, null, dayKey, weekKey, monthKey);
+  }
   return { success: true, profile: updated || profile };
 }
 
@@ -1765,9 +1912,11 @@ export async function getAdminGamingOverview(requestHeaders = {}, dependencies =
   if (useLocal) {
     const store = readLocalStore(storePath);
     const profiles = Object.values(store.profiles).sort((a, b) => b.total_points - a.total_points);
-    const submissions = store.submissions.slice(0, 60);
-    const suspiciousActivity = store.submissions.filter((s) => s.is_suspicious).slice(0, 40);
-    const transactions = store.transactions.slice(0, 60);
+    const nameById = new Map(profiles.map((p) => [p.user_id, p.display_name]));
+    const enrich = (rows = []) => rows.map((r) => ({ ...r, playerName: nameById.get(r.user_id) || 'Player' }));
+    const submissions = enrich(store.submissions.slice(0, 60));
+    const suspiciousActivity = enrich(store.submissions.filter((s) => s.is_suspicious).slice(0, 40));
+    const transactions = enrich(store.transactions.slice(0, 60));
     return {
       success: true,
       storageMode: 'local-dev',
@@ -1802,7 +1951,9 @@ export async function getAdminGamingOverview(requestHeaders = {}, dependencies =
   ]);
 
   const profiles = profRes.data || [];
-  const suspiciousActivity = suspRes.data || [];
+  const nameById = new Map(profiles.map((p) => [p.user_id, p.display_name]));
+  const enrich = (rows = []) => rows.map((r) => ({ ...r, playerName: nameById.get(r.user_id) || 'Player' }));
+  const suspiciousActivity = enrich(suspRes.data || []);
   return {
     success: true,
     storageMode: 'supabase',
@@ -1811,9 +1962,9 @@ export async function getAdminGamingOverview(requestHeaders = {}, dependencies =
     challenges: chalRes.data || [],
     achievements: achRes.data || DEFAULT_ACHIEVEMENTS,
     profiles,
-    submissions: subRes.data || [],
+    submissions: enrich(subRes.data || []),
     suspiciousActivity,
-    transactions: txRes.data || [],
+    transactions: enrich(txRes.data || []),
     leaderboard: await querySupabaseLeaderboard(serviceClient, 'global', '', 1, 20),
     stats: {
       totalPlayers: profiles.length,
@@ -1893,7 +2044,53 @@ export async function performAdminGamingAction(requestHeaders = {}, body = {}, d
       .eq('user_id', targetUserId)
       .select('*')
       .single();
+    if (suspend) {
+      await serviceClient.from('gaming_leaderboards').delete().eq('user_id', targetUserId);
+    } else if (data) {
+      const { dayKey, weekKey, monthKey } = getPeriodKeys();
+      await syncSupabaseLeaderboardsForProfile(serviceClient, data, null, dayKey, weekKey, monthKey);
+    }
     return { success: true, profile: data };
+  }
+
+  if (action === 'toggle-challenge') {
+    const challengeId = String(body.challengeId || '').trim();
+    const isActive = Boolean(body.isActive);
+    if (!challengeId) throw new GamingError(400, 'Challenge ID is required.');
+    if (useLocal) {
+      const store = readLocalStore(storePath);
+      store.challenges = store.challenges.map((c) => (c.id === challengeId ? { ...c, is_active: isActive } : c));
+      writeLocalStore(store, storePath);
+      return { success: true, challenges: store.challenges };
+    }
+    const { data } = await serviceClient
+      .from('gaming_daily_challenges')
+      .update({ is_active: isActive })
+      .eq('id', challengeId)
+      .select('*')
+      .single();
+    return { success: true, challenge: data };
+  }
+
+  if (action === 'review-suspicious') {
+    const submissionId = String(body.submissionId || '').trim();
+    const clearFlag = body.clearFlag !== false;
+    if (!submissionId) throw new GamingError(400, 'Submission ID is required.');
+    if (useLocal) {
+      const store = readLocalStore(storePath);
+      store.submissions = store.submissions.map((s) =>
+        s.id === submissionId ? { ...s, is_suspicious: !clearFlag, suspicious_reason: clearFlag ? null : s.suspicious_reason } : s
+      );
+      writeLocalStore(store, storePath);
+      return { success: true };
+    }
+    const { data } = await serviceClient
+      .from('gaming_score_submissions')
+      .update({ is_suspicious: !clearFlag, ...(clearFlag ? { suspicious_reason: null } : {}) })
+      .eq('id', submissionId)
+      .select('*')
+      .single();
+    return { success: true, submission: data };
   }
 
   if (action === 'upsert-challenge') {

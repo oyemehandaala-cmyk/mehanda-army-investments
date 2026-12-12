@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Trophy } from 'lucide-react';
+import { Pause, Play, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { playGamingSound } from '../../../lib/gamingAudio';
 
 const LINES = [
   [0, 1, 2], [3, 4, 5], [6, 7, 8],
@@ -15,6 +16,23 @@ function checkWinner(board) {
   }
   if (board.every(Boolean)) return { winner: 'DRAW', line: [] };
   return null;
+}
+
+function minimax(board, isMaximizing, depth) {
+  const outcome = checkWinner(board);
+  if (outcome?.winner === 'O') return 10 - depth;
+  if (outcome?.winner === 'X') return depth - 10;
+  if (outcome?.winner === 'DRAW') return 0;
+
+  let best = isMaximizing ? -Infinity : Infinity;
+  for (let i = 0; i < 9; i += 1) {
+    if (board[i]) continue;
+    board[i] = isMaximizing ? 'O' : 'X';
+    const score = minimax(board, !isMaximizing, depth + 1);
+    board[i] = null;
+    best = isMaximizing ? Math.max(best, score) : Math.min(best, score);
+  }
+  return best;
 }
 
 function chooseAiMove(board, difficulty) {
@@ -36,6 +54,22 @@ function chooseAiMove(board, difficulty) {
     copy[idx] = 'X';
     if (checkWinner(copy)?.winner === 'X') return idx;
   }
+  if (difficulty === 'pro') {
+    let bestScore = -Infinity;
+    let bestMoves = [];
+    for (const idx of empty) {
+      const copy = [...board];
+      copy[idx] = 'O';
+      const val = minimax(copy, false, 0);
+      if (val > bestScore) {
+        bestScore = val;
+        bestMoves = [idx];
+      } else if (val === bestScore) {
+        bestMoves.push(idx);
+      }
+    }
+    if (bestMoves.length > 0) return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+  }
   if (difficulty === 'medium' && Math.random() < 0.35) {
     return empty[Math.floor(Math.random() * empty.length)];
   }
@@ -45,12 +79,14 @@ function chooseAiMove(board, difficulty) {
   return empty[0];
 }
 
-export default function TicTacToeGame({ onGameComplete, submitting }) {
+export default function TicTacToeGame({ onGameComplete, submitting, lastResult = null }) {
   const [board, setBoard] = useState(Array(9).fill(null));
   const [difficulty, setDifficulty] = useState('medium');
   const [paused, setPaused] = useState(false);
   const [moves, setMoves] = useState(0);
   const [result, setResult] = useState(null);
+  const [tally, setTally] = useState({ wins: 0, draws: 0, losses: 0 });
+  const [muted, setMuted] = useState(false);
   const startTimeRef = useRef(Date.now());
   const submittedRef = useRef(false);
 
@@ -69,11 +105,18 @@ export default function TicTacToeGame({ onGameComplete, submitting }) {
     afterPlayer[idx] = 'X';
     const nextMoves = moves + 1;
     setMoves(nextMoves);
+    playGamingSound('eat', muted);
 
     const playerOutcome = checkWinner(afterPlayer);
     if (playerOutcome) {
       setBoard(afterPlayer);
       setResult(playerOutcome);
+      setTally((t) => ({
+        ...t,
+        wins: t.wins + (playerOutcome.winner === 'X' ? 1 : 0),
+        draws: t.draws + (playerOutcome.winner === 'DRAW' ? 1 : 0),
+      }));
+      playGamingSound(playerOutcome.winner === 'X' ? 'win' : 'gameover', muted);
       return;
     }
 
@@ -83,8 +126,16 @@ export default function TicTacToeGame({ onGameComplete, submitting }) {
     }
     setBoard(afterPlayer);
     const aiOutcome = checkWinner(afterPlayer);
-    if (aiOutcome) setResult(aiOutcome);
-  }, [board, difficulty, moves, paused, result]);
+    if (aiOutcome) {
+      setResult(aiOutcome);
+      setTally((t) => ({
+        ...t,
+        draws: t.draws + (aiOutcome.winner === 'DRAW' ? 1 : 0),
+        losses: t.losses + (aiOutcome.winner === 'O' ? 1 : 0),
+      }));
+      playGamingSound(aiOutcome.winner === 'O' ? 'gameover' : 'bonus', muted);
+    }
+  }, [board, difficulty, moves, muted, paused, result]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -101,27 +152,28 @@ export default function TicTacToeGame({ onGameComplete, submitting }) {
   const roundScore = !result
     ? 0
     : result.winner === 'X'
-      ? difficulty === 'pro' ? 180 : difficulty === 'medium' ? 130 : 90
+      ? difficulty === 'pro' ? 220 : difficulty === 'medium' ? 150 : 100
       : result.winner === 'DRAW'
-        ? 50
+        ? difficulty === 'pro' ? 85 : 55
         : 20;
 
-  const handleSubmit = () => {
-    if (submittedRef.current || submitting || !result) return;
-    submittedRef.current = true;
-    onGameComplete?.({
-      rawScore: roundScore,
-      won: result.winner === 'X',
-      durationMs: Math.max(2200, Date.now() - startTimeRef.current),
-      movesCount: moves,
-      telemetry: { outcome: result.winner, difficulty },
-    });
-  };
+  useEffect(() => {
+    if (result && !submittedRef.current && !submitting) {
+      submittedRef.current = true;
+      onGameComplete?.({
+        rawScore: roundScore,
+        won: result.winner === 'X',
+        durationMs: Math.max(2200, Date.now() - startTimeRef.current),
+        movesCount: moves,
+        telemetry: { outcome: result.winner, difficulty },
+      });
+    }
+  }, [difficulty, moves, onGameComplete, result, roundScore, submitting]);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-[#0A172B] px-4 py-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-500/25 bg-[#0A172B] px-4 py-3">
+        <div className="flex items-center gap-1.5">
           {['easy', 'medium', 'pro'].map((lvl) => (
             <button
               key={lvl}
@@ -140,32 +192,39 @@ export default function TicTacToeGame({ onGameComplete, submitting }) {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            onClick={() => setMuted((m) => !m)}
+            className="grid h-9 w-9 place-items-center rounded-xl border border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white cursor-pointer"
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
           <button
             type="button"
             onClick={() => !result && setPaused((p) => !p)}
             disabled={Boolean(result)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-bold text-slate-200 disabled:opacity-40 cursor-pointer"
           >
             {paused ? <Play size={14} /> : <Pause size={14} />}
-            <span>{paused ? 'Resume' : 'Pause'}</span>
           </button>
           <button
             type="button"
             onClick={restart}
-            className="inline-flex items-center gap-1 rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-2 text-xs font-bold text-orange-300 hover:bg-orange-500/25 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-2 text-xs font-bold text-orange-300 cursor-pointer"
           >
             <RotateCcw size={14} />
-            <span>Restart</span>
           </button>
         </div>
       </div>
 
-      <div className="relative mx-auto w-full max-w-[320px] rounded-2xl border border-blue-500/30 bg-[#061020] p-4 shadow-2xl">
+      <div className="relative mx-auto w-full max-w-[330px] rounded-2xl border border-blue-500/30 bg-[#061020] p-4 shadow-2xl">
         <div className="mb-3 flex items-center justify-between text-xs text-slate-400">
-          <span>You: <strong className="text-emerald-400">X</strong></span>
+          <span>W: <strong className="text-emerald-400">{tally.wins}</strong></span>
+          <span>D: <strong className="text-blue-300">{tally.draws}</strong></span>
+          <span>L: <strong className="text-orange-400">{tally.losses}</strong></span>
           <span>Moves: <strong className="text-white">{moves}</strong></span>
-          <span>AI: <strong className="text-orange-400">O</strong></span>
         </div>
 
         <div className="grid grid-cols-3 gap-2.5">
@@ -180,7 +239,7 @@ export default function TicTacToeGame({ onGameComplete, submitting }) {
                 aria-label={`Square ${idx + 1}${cell ? ` ${cell}` : ''}`}
                 className={`flex aspect-square items-center justify-center rounded-xl border text-3xl font-black transition-all cursor-pointer ${
                   isWinCell
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300 shadow-lg'
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300 shadow-lg scale-[1.03]'
                     : cell === 'X'
                       ? 'border-emerald-500/40 bg-[#0C2138] text-emerald-400'
                       : cell === 'O'
@@ -211,19 +270,18 @@ export default function TicTacToeGame({ onGameComplete, submitting }) {
                 <p className="mt-1 text-xs text-slate-300">
                   Match Score: <span className="font-bold text-orange-300">{roundScore}</span>
                 </p>
+                <div className="mt-2 text-[11px] font-bold">
+                  {submitting ? (
+                    <span className="text-blue-300">Verifying match &amp; crediting points...</span>
+                  ) : lastResult?.gameId === 'tic-tac-toe' ? (
+                    <span className="text-emerald-400">✓ Verified! +{lastResult.pointsAwarded} pts</span>
+                  ) : null}
+                </div>
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    disabled={submitting || submittedRef.current}
-                    onClick={handleSubmit}
-                    className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-xs font-black text-slate-950 disabled:opacity-50 cursor-pointer"
-                  >
-                    {submitting ? 'Verifying...' : submittedRef.current ? 'Saved' : 'Save Verified Score'}
-                  </button>
-                  <button
-                    type="button"
                     onClick={restart}
-                    className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
+                    className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2 text-xs font-black text-slate-950 hover:brightness-110 cursor-pointer"
                   >
                     New Round
                   </button>

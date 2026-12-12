@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Pause, Play, RotateCcw, Trophy } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { playGamingSound } from '../../../lib/gamingAudio';
 
 function createEmptyGrid() {
   return Array.from({ length: 4 }, () => Array(4).fill(0));
@@ -78,12 +79,13 @@ const TILE_STYLES = {
   2048: 'bg-gradient-to-br from-amber-300 via-orange-400 to-emerald-400 text-slate-950 border-white',
 };
 
-export default function Game2048({ onGameComplete, submitting }) {
+export default function Game2048({ onGameComplete, submitting, bestScore = 0, lastResult = null }) {
   const [grid, setGrid] = useState(initGrid);
   const [score, setScore] = useState(0);
   const [moves, setMoves] = useState(0);
   const [paused, setPaused] = useState(false);
   const [gameOver, setGameOver] = useState(false);
+  const [muted, setMuted] = useState(false);
   const startTimeRef = useRef(Date.now());
   const submittedRef = useRef(false);
   const touchStartRef = useRef(null);
@@ -102,7 +104,6 @@ export default function Game2048({ onGameComplete, submitting }) {
 
   const move = useCallback((direction) => {
     if (paused || gameOver) return;
-    // 0: left, 1: down (rotate 1 CW -> slide left -> rotate 3 CW), 2: right (2), 3: up (3)
     const rot = direction === 'left' ? 0 : direction === 'down' ? 1 : direction === 'right' ? 2 : 3;
     const rotated = rotateGrid(grid, rot);
     let moved = false;
@@ -116,15 +117,17 @@ export default function Game2048({ onGameComplete, submitting }) {
     });
 
     if (!moved) return;
+    playGamingSound(totalGain >= 32 ? 'bonus' : totalGain > 0 ? 'merge' : 'eat', muted);
     const restored = rotateGrid(slid, (4 - rot) % 4);
     const withNew = addRandomTile(restored);
     setGrid(withNew);
     setScore((s) => s + totalGain);
     setMoves((m) => m + 1);
     if (!canMoveAny(withNew)) {
+      playGamingSound('gameover', muted);
       setGameOver(true);
     }
-  }, [gameOver, grid, paused]);
+  }, [gameOver, grid, muted, paused]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -140,47 +143,56 @@ export default function Game2048({ onGameComplete, submitting }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [move]);
 
-  const handleSubmit = () => {
-    if (submittedRef.current || submitting) return;
-    submittedRef.current = true;
-    onGameComplete?.({
-      rawScore: score,
-      won: highestTile >= 512,
-      durationMs: Math.max(4000, Date.now() - startTimeRef.current),
-      movesCount: Math.max(1, moves),
-      telemetry: { highestTile },
-    });
-  };
+  useEffect(() => {
+    if (gameOver && !submittedRef.current && !submitting) {
+      submittedRef.current = true;
+      onGameComplete?.({
+        rawScore: score,
+        won: highestTile >= 512,
+        durationMs: Math.max(4000, Date.now() - startTimeRef.current),
+        movesCount: Math.max(1, moves),
+        telemetry: { highestTile },
+      });
+    }
+  }, [gameOver, highestTile, moves, onGameComplete, score, submitting]);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-[#0A172B] px-4 py-3">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/25 bg-[#0A172B] px-4 py-3">
+        <div className="flex items-center gap-3.5">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Score</p>
             <p className="text-2xl font-black text-orange-400">{score}</p>
           </div>
           <div className="h-8 w-px bg-slate-800" />
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Peak Tile</p>
-            <p className="text-lg font-extrabold text-emerald-400">{highestTile}</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Best</p>
+            <p className="text-base font-extrabold text-amber-300">{Math.max(bestScore, score)}</p>
           </div>
           <div className="h-8 w-px bg-slate-800" />
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Moves</p>
-            <p className="text-lg font-extrabold text-white">{moves}</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Peak</p>
+            <p className="text-base font-extrabold text-emerald-400">{highestTile}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {moves >= 5 && !gameOver && (
             <button
               type="button"
               onClick={() => setGameOver(true)}
-              className="rounded-xl bg-emerald-500/20 border border-emerald-400/40 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+              className="rounded-xl bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-2 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
             >
               Finish &amp; Claim
             </button>
           )}
+          <button
+            type="button"
+            aria-label={muted ? 'Unmute' : 'Mute'}
+            onClick={() => setMuted((m) => !m)}
+            className="grid h-9 w-9 place-items-center rounded-xl border border-slate-700 bg-slate-800/80 text-slate-300 cursor-pointer"
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
           <button
             type="button"
             onClick={() => !gameOver && setPaused((p) => !p)}
@@ -220,7 +232,7 @@ export default function Game2048({ onGameComplete, submitting }) {
           {grid.flat().map((val, idx) => (
             <div
               key={idx}
-              className={`flex items-center justify-center rounded-xl border text-lg sm:text-xl font-black transition-all ${
+              className={`flex items-center justify-center rounded-xl border text-lg sm:text-xl font-black transition-all duration-150 ${
                 TILE_STYLES[val] || 'bg-amber-400 text-slate-950 border-white'
               }`}
             >
@@ -230,7 +242,7 @@ export default function Game2048({ onGameComplete, submitting }) {
         </div>
 
         {(paused || gameOver) && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center rounded-2xl bg-[#050D1A]/88 p-5 text-center backdrop-blur-sm">
+          <div className="absolute inset-0 flex flex-col items-center justify-center rounded-2xl bg-[#050D1A]/90 p-5 text-center backdrop-blur-sm">
             {gameOver ? (
               <>
                 <Trophy size={32} className="mb-2 text-orange-400" />
@@ -238,19 +250,18 @@ export default function Game2048({ onGameComplete, submitting }) {
                 <p className="mt-1 text-xs text-slate-300">
                   Score: <span className="font-bold text-orange-300">{score}</span> · Max Tile {highestTile}
                 </p>
+                <div className="mt-2 rounded-xl border border-slate-700/80 bg-[#0B192E] px-3 py-1.5 text-[11px] font-bold">
+                  {submitting ? (
+                    <span className="text-blue-300">Verifying round &amp; crediting points...</span>
+                  ) : lastResult?.gameId === '2048' ? (
+                    <span className="text-emerald-400">✓ Verified! +{lastResult.pointsAwarded} pts</span>
+                  ) : null}
+                </div>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    disabled={submitting || submittedRef.current}
-                    onClick={handleSubmit}
-                    className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-xs font-black text-slate-950 disabled:opacity-50 cursor-pointer"
-                  >
-                    {submitting ? 'Verifying...' : submittedRef.current ? 'Saved' : 'Save Verified Score'}
-                  </button>
-                  <button
-                    type="button"
                     onClick={restart}
-                    className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                    className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-black text-slate-950 cursor-pointer"
                   >
                     Play Again
                   </button>

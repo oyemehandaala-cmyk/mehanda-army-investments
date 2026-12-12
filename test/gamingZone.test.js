@@ -175,12 +175,14 @@ test('full verified session, duplicate submission protection, daily login, chall
       (err) => err instanceof GamingError && err.status === 409
     );
 
-    // 4. Hub & challenge claim
+    // 4. Hub & challenge claim (with live progress tracking)
     const hub = await getGamingHubData(headers, { scope: 'global' }, submitDeps);
     assert.equal(hub.profile.games_played, 1);
     assert.equal(hub.leaderboard.entries.length, 1);
     const snakeChal = hub.challenges.find((c) => c.game_id === 'snake');
     assert.ok(snakeChal);
+    assert.equal(snakeChal.progress.isEligible, true);
+    assert.ok(snakeChal.progress.currentScore >= 120);
     const claimed = await claimChallengeReward(headers, { challengeId: snakeChal.id }, submitDeps);
     assert.equal(claimed.pointsAwarded, snakeChal.reward_points);
     await assert.rejects(
@@ -188,13 +190,14 @@ test('full verified session, duplicate submission protection, daily login, chall
       (err) => err instanceof GamingError && err.status === 409
     );
 
-    // 5. Update permitted display name only (score tampering ignored)
+    // 5. Update permitted display name & theme only (score tampering ignored)
     const profUpd = await updatePermittedProfileFields(
       headers,
-      { displayName: 'Champion Arjun', gamingScore: 900, totalPoints: 99999 },
+      { displayName: 'Champion Arjun', selectedTheme: 'emerald-vault', gamingScore: 900, totalPoints: 99999 },
       submitDeps
     );
     assert.equal(profUpd.profile.display_name, 'Champion Arjun');
+    assert.equal(profUpd.profile.selected_theme, 'emerald-vault');
     assert.ok(profUpd.profile.total_points < 99999);
   } finally {
     fs.rmSync(storePath, { force: true });

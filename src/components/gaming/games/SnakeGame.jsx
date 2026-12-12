@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Pause, Play, RotateCcw, Trophy } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { playGamingSound } from '../../../lib/gamingAudio';
 
 const GRID_SIZE = 16;
 const INITIAL_SNAKE = [
@@ -19,10 +20,10 @@ function randomFood(snake) {
   }
   if (free.length === 0) return { x: 0, y: 0, golden: false };
   const picked = free[Math.floor(Math.random() * free.length)];
-  return { ...picked, golden: Math.random() < 0.22 };
+  return { ...picked, golden: Math.random() < 0.24 };
 }
 
-export default function SnakeGame({ onGameComplete, submitting }) {
+export default function SnakeGame({ onGameComplete, submitting, bestScore = 0, lastResult = null }) {
   const [snake, setSnake] = useState(INITIAL_SNAKE);
   const [dir, setDir] = useState(INITIAL_DIR);
   const [food, setFood] = useState(() => randomFood(INITIAL_SNAKE));
@@ -30,12 +31,15 @@ export default function SnakeGame({ onGameComplete, submitting }) {
   const [moves, setMoves] = useState(0);
   const [paused, setPaused] = useState(false);
   const [gameOver, setGameOver] = useState(false);
+  const [muted, setMuted] = useState(false);
 
   const dirRef = useRef(INITIAL_DIR);
   const nextDirRef = useRef(INITIAL_DIR);
   const startTimeRef = useRef(Date.now());
   const submittedRef = useRef(false);
   const touchStartRef = useRef(null);
+
+  const speedMultiplier = (1 + Math.min(1, Math.floor(score / 40) * 0.12)).toFixed(1);
 
   const changeDirection = useCallback((nx, ny) => {
     const cur = dirRef.current;
@@ -80,7 +84,7 @@ export default function SnakeGame({ onGameComplete, submitting }) {
 
   useEffect(() => {
     if (paused || gameOver) return undefined;
-    const speedMs = Math.max(85, 165 - Math.floor(score / 25) * 8);
+    const speedMs = Math.max(82, 165 - Math.floor(score / 25) * 8);
     const timer = window.setInterval(() => {
       setSnake((prev) => {
         const activeDir = nextDirRef.current;
@@ -93,6 +97,7 @@ export default function SnakeGame({ onGameComplete, submitting }) {
         const hitSelf = bodyToCheck.some((seg) => seg.x === head.x && seg.y === head.y);
 
         if (hitWall || hitSelf) {
+          playGamingSound('gameover', muted);
           setGameOver(true);
           return prev;
         }
@@ -100,6 +105,7 @@ export default function SnakeGame({ onGameComplete, submitting }) {
         const nextSnake = ate ? [head, ...prev] : [head, ...prev.slice(0, -1)];
         if (ate) {
           const pts = food.golden ? 20 : 10;
+          playGamingSound(food.golden ? 'bonus' : 'eat', muted);
           setScore((s) => s + pts);
           setFood(randomFood(nextSnake));
         }
@@ -107,9 +113,9 @@ export default function SnakeGame({ onGameComplete, submitting }) {
       });
     }, speedMs);
     return () => window.clearInterval(timer);
-  }, [food, gameOver, paused, score]);
+  }, [food, gameOver, muted, paused, score]);
 
-  const handleSubmit = () => {
+  const submitNow = useCallback(() => {
     if (submittedRef.current || submitting) return;
     submittedRef.current = true;
     onGameComplete?.({
@@ -119,39 +125,59 @@ export default function SnakeGame({ onGameComplete, submitting }) {
       movesCount: moves,
       telemetry: { snakeLength: snake.length },
     });
-  };
+  }, [moves, onGameComplete, score, snake.length, submitting]);
+
+  // Auto-submit verified score once when round finishes
+  useEffect(() => {
+    if (gameOver && !submittedRef.current) {
+      submitNow();
+    }
+  }, [gameOver, submitNow]);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/25 bg-[#0A172B] px-4 py-3">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-[#0A172B] px-4 py-3">
+        <div className="flex items-center gap-3.5">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Score</p>
             <p className="text-2xl font-black text-emerald-400">{score}</p>
           </div>
           <div className="h-8 w-px bg-slate-800" />
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Length</p>
-            <p className="text-lg font-extrabold text-white">{snake.length}</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Best</p>
+            <p className="text-base font-extrabold text-orange-300">{Math.max(bestScore, score)}</p>
+          </div>
+          <div className="h-8 w-px bg-slate-800" />
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Speed</p>
+            <p className="text-base font-extrabold text-blue-300">{speedMultiplier}x</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={muted ? 'Unmute game audio' : 'Mute game audio'}
+            onClick={() => setMuted((m) => !m)}
+            className="grid h-9 w-9 place-items-center rounded-xl border border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white cursor-pointer"
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
           <button
             type="button"
             onClick={() => !gameOver && setPaused((p) => !p)}
             disabled={gameOver}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
           >
             {paused ? <Play size={14} /> : <Pause size={14} />}
-            <span>{paused ? 'Resume' : 'Pause'}</span>
+            <span className="hidden sm:inline">{paused ? 'Resume' : 'Pause'}</span>
           </button>
           <button
             type="button"
             onClick={restart}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-2 text-xs font-bold text-orange-300 hover:bg-orange-500/25 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-2 text-xs font-bold text-orange-300 hover:bg-orange-500/25 cursor-pointer"
           >
             <RotateCcw size={14} />
-            <span>Restart</span>
+            <span className="hidden sm:inline">Restart</span>
           </button>
         </div>
       </div>
@@ -187,24 +213,31 @@ export default function SnakeGame({ onGameComplete, submitting }) {
             return (
               <div
                 key={idx}
-                className={`rounded-[3px] transition-colors ${
+                className={`relative rounded-[4px] transition-colors ${
                   isHead
-                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+                    ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]'
                     : isBody
                       ? 'bg-emerald-600/90'
                       : isFood
                         ? food.golden
-                          ? 'bg-orange-400 animate-pulse shadow-[0_0_10px_rgba(251,146,60,0.9)]'
-                          : 'bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]'
+                          ? 'bg-orange-400 rounded-full animate-pulse shadow-[0_0_12px_rgba(251,146,60,0.95)]'
+                          : 'bg-blue-400 rounded-full shadow-[0_0_8px_rgba(96,165,250,0.85)]'
                         : 'bg-[#0C1B33]/60'
                 }`}
-              />
+              >
+                {isHead && (
+                  <span className="absolute inset-0 flex items-center justify-center gap-0.5">
+                    <span className="h-1 w-1 rounded-full bg-slate-950" />
+                    <span className="h-1 w-1 rounded-full bg-slate-950" />
+                  </span>
+                )}
+              </div>
             );
           })}
         </div>
 
         {(paused || gameOver) && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center rounded-2xl bg-[#050D1A]/88 p-5 text-center backdrop-blur-sm">
+          <div className="absolute inset-0 flex flex-col items-center justify-center rounded-2xl bg-[#050D1A]/90 p-5 text-center backdrop-blur-sm">
             {gameOver ? (
               <>
                 <Trophy size={34} className="mb-2 text-orange-400" />
@@ -212,19 +245,22 @@ export default function SnakeGame({ onGameComplete, submitting }) {
                 <p className="mt-1 text-xs text-slate-300">
                   Final Score: <span className="font-bold text-emerald-400">{score}</span> · Length {snake.length}
                 </p>
+                <div className="mt-3 rounded-xl border border-slate-700/80 bg-[#0B192E] px-3.5 py-2 text-[11px]">
+                  {submitting ? (
+                    <span className="text-blue-300 font-bold">Verifying round &amp; crediting points...</span>
+                  ) : lastResult?.gameId === 'snake' ? (
+                    <span className="text-emerald-300 font-bold">
+                      ✓ Verified! +{lastResult.pointsAwarded} pts · Score {lastResult.gamingScore}
+                    </span>
+                  ) : (
+                    <span className="text-slate-300">Score submitted</span>
+                  )}
+                </div>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    disabled={submitting || submittedRef.current}
-                    onClick={handleSubmit}
-                    className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-xs font-black text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-50 cursor-pointer"
-                  >
-                    {submitting ? 'Verifying...' : submittedRef.current ? 'Score Saved' : 'Save Verified Score'}
-                  </button>
-                  <button
-                    type="button"
                     onClick={restart}
-                    className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
+                    className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-black text-slate-950 hover:brightness-110 cursor-pointer"
                   >
                     Play Again
                   </button>

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
+  Gamepad2,
   GraduationCap,
   Landmark,
   LogOut,
@@ -399,6 +400,30 @@ export default function SimpleCustomerDashboard({ user, initialView = 'home', se
                 <span className="mt-2 block text-sm leading-6 text-slate-600">Learn about available information and submit an interest enquiry only.</span>
                 <span className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#725522]">Apply for information <ArrowRight size={16} className="transition group-hover:translate-x-1" /></span>
               </button>
+            </div>
+
+            <div className="mt-6 rounded-3xl border border-orange-500/30 bg-gradient-to-r from-[#081525] via-[#10243B] to-[#0D1E38] p-6 text-white shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-start sm:items-center gap-4">
+                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 text-slate-950 shadow-md">
+                    <Gamepad2 size={24} />
+                  </div>
+                  <div>
+                    <h3 className="text-base sm:text-lg font-black text-white">Mehanda Army Investments Gaming Zone 🎮</h3>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Play 6 skill games, earn verified Gaming Points, unlock badges, and grow your Mehanda Gaming Score (300–900 — skill entertainment only).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCurrentView('gaming-zone')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-black text-slate-950 hover:brightness-110 transition cursor-pointer"
+                >
+                  <span>Open Gaming Zone 🎮</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
             </div>
 
             {applications.length > 0 && (
